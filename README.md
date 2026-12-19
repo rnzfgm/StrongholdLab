@@ -1,4 +1,4 @@
-﻿# 卫戍终端 · StrongholdLab
+# 卫戍终端 · StrongholdLab
 
 [打开网站](https://stronghold.jjgmax.workers.dev/) · 明日方舟「卫戍协议 · 规程」非官方玩家工具
 
@@ -25,6 +25,10 @@ npm run dev
 首次构建从 PRTS 取得阿米娅立绘，转换为 WebP，并从已安装的 ONNX Runtime Web 复制 WASM。执行 npm run build 和 npm run preview 后，可在安装 Edge 的机器运行 node browser.test.mjs。环境变量 SAMPLE 可指向本机测试截图，SITE_URL 可覆盖预览地址。
 
 npm run deploy 在本地测试、构建并通过已授权的 Wrangler 发布到当前账户的 stronghold Worker。Fork 后请先修改 wrangler.jsonc 中的服务名称。GitHub 不保存 Cloudflare 凭据。
+
+## 版本同步
+
+本地开发主工作区通过 Git post-commit 钩子在 main 每次提交后推送到 origin，推送失败时应手动核对。克隆项目不会复制本地钩子。线上发布单独执行 npm run deploy，避免将未验证版本直接推送至生产。
 
 ## 数据与许可
 

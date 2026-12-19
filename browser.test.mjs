@@ -28,6 +28,13 @@ try {
     };
     await verify();
     await p.waitForLoadState("load");
+    await p.evaluate(async()=>{
+      const img=new Image()
+      img.src='/amiya.webp'
+      await img.decode()
+      await document.querySelector('header img').decode()
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))
+    });
     await p.screenshot({
       path:
         "output/playwright/" + (mobile ? "mobile" : "desktop") + "-release.png",
