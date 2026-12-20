@@ -8,14 +8,15 @@ import torch
 from torch import nn
 import torch.nn.functional as F
 
-out = Path('output/trial')
-out.mkdir(exist_ok=True)
+out = Path('output/trial/v4')
+out.mkdir(exist_ok=True,parents=True)
 torch.manual_seed(42)
 torch.set_num_threads(2)
 device = 'cuda'
 print(torch.cuda.get_device_name(), torch.__version__, flush=True)
 rows = json.loads(Path('output/models/index.json').read_text('utf8'))
 names = sorted({r[0] for r in rows})
+names.append('非干员')
 poses = []
 for name, skin, url in rows:
     file = ('back_' if '/back/' in url else '') + url.split('/')[-1] + '.png'
@@ -29,7 +30,11 @@ batch = 128
 # Use unrelated gameplay frames for textured backgrounds, never evaluation crops.
 rng = np.random.default_rng(42)
 tiles = []
-for file in sorted(Path('output').glob('BV1VC*.png'))[:40]:
+frames = sorted(Path('output').glob('BV1VC*.png'))[:40]
+# Keep BV1Vh and BV1hS entirely out of training.
+for prefix in ['BV1ytUJzvEQj','BV1YDUJzSEtx']:
+    frames.extend(sorted((out.parent/'maps').glob(prefix+'-*.png')))
+for file in frames:
     with Image.open(file) as im:
         frame = np.asarray(im.convert('RGB').resize((400,225)))
     for _ in range(80):
@@ -61,12 +66,37 @@ def generate():
     img = fg[:,:3] + bg*(1-fg[:,3:])
     other = sprite(torch.randint(len(rows),(batch,),device=device),rand()*16-8,rand()*10+11)
     img = torch.where(rand()<.35,other[:,:3]+img*(1-other[:,3:]),img)
+    # Synthetic devices with a low profile, varied housings and indicator colours.
+    # Include plain terrain and neighbours behind the device as hard negatives.
+    dx = x-15 + rand()*4-2
+    dy = y-28 + rand()*4-2
+    h = rand()*7+6
+    w = rand()*3+2.5
+    shape = (dx.abs()<w) & (dy<0) & (dy>-h)
+    housing = torch.where(dx.abs()<w*.58,rand(3)*.3,rand(3)*.65+.26)
+    lamp = dx.square()+(dy+h).square() < 2+rand()*5
+    device_bg = torch.where(rand()<.45,torch.roll(fg, -17, 2),torch.zeros_like(fg))
+    floor = device_bg[:,:3]+bg*(1-device_bg[:,3:])
+    # Vary silhouette beyond recolouring: rounded casing, side panels and antenna.
+    rounded = (dx/w).square()+((dy+h/2)/(h*.58)).square()<1
+    shape = torch.where(rand()<.25,rounded,shape)
+    antenna = ((dx-w*.65).abs()<.65) & (dy>-h-4) & (dy<-h) & (rand()<.3)
+    tower = torch.where(lamp,rand(3),torch.where(shape|antenna,housing,floor))
+    negative = rand()<.11
+    # Avoid teaching the model to reject an operator just because it is obscured.
+    img = torch.where(negative,tower,img)
     bar = ((y-rand()*24).abs()<1.4) & ((x-15).abs()<8) & (rand()<.14)
     img = torch.where(bar,rand(),img)
-    blur = rand()*.38
+    # Neighbouring rank plates and compressed video.
+    # A lower neighbour can cover the torso while a health bar crosses the head.
+    health = ((y-8-rand()*10).abs()<1.7) & ((x-15).abs()<9) & (rand()<.19)
+    img = torch.where(health,torch.where(rand()<.5,.06,.92),img)
+    edge = (x<rand()*6) & (y<rand()*9)
+    img = torch.where(edge,rand()*.24,img)
+    blur = rand()*.72
     img = img*(1-blur)+F.avg_pool2d(img,3,1,1)*blur
     img = img*(.76+rand()*.44) + rand(3)*.08-.04 + torch.randn_like(img)*.032
-    return img.clamp(0,1)*2-1, labels[idx]
+    return img.clamp(0,1)*2-1, torch.where(negative.flatten(),len(names)-1,labels[idx])
 
 layers = []
 channels = 3
@@ -77,7 +107,7 @@ for width in (32,64,96):
     layers.append(nn.MaxPool2d(2))
 model = nn.Sequential(*layers,nn.Flatten(),nn.Linear(96*4*3,256),nn.BatchNorm1d(256),
                       nn.ReLU(),nn.Linear(256,len(names))).to(device)
-steps = 1800
+steps = 3600
 opt = torch.optim.AdamW(model.parameters(),lr=.003)
 schedule = torch.optim.lr_scheduler.OneCycleLR(opt,.003,total_steps=steps,pct_start=.12)
 start = time.monotonic()
@@ -101,14 +131,14 @@ with torch.no_grad():
         inputs,target = generate()
         hits += (model(inputs).argmax(1)==target).sum().item()
     print('fresh synthetic, shared poses',hits,20*batch)
-    for file in ['spot','12256bb7','51498abd']:
+    for file in ['spot','12256bb7','51498abd','trial/new']:
         path = Path('output')/(file+'.json')
         if not path.exists(): continue
         spots = json.loads(path.read_text('utf8'))
         real = torch.tensor([s['sample'] for s in spots],device=device).view(-1,34,30,4)
         scores = model(real[:,:,:,:3].permute(0,3,1,2).float()/127.5-1).softmax(1)
         predictions = [[(names[i],round(float(row[i]),4)) for i in row.topk(3).indices.tolist()] for row in scores.cpu()]
-        (out/(file+'.json')).write_text(json.dumps(predictions,ensure_ascii=False),'utf8')
+        (out/(Path(file).name+'.json')).write_text(json.dumps(predictions,ensure_ascii=False),'utf8')
         if file=='spot' and Path('visual.json').exists():
             truth = json.loads(Path('visual.json').read_text('utf8'))
             assert len(predictions)==len(truth)
