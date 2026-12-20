@@ -64,7 +64,18 @@ function croppedScore(sample, v, x, y, flip, step, rows) {
   if (n * step < 140) return Infinity;
   return sum / (3 * n) + Math.max(0, 75 - (n * step) / 5) * 0.19;
 }
-export function candidates(
+// Keep only template computations. Ownership, confidence and active covenants
+// are recalculated on every scan, even if the sprite pixels did not change.
+const cache = new Map();
+export function candidates(sample, tier, rows, front=false) {
+  const key = [tier,rows,front].join("/") + ":" + String.fromCharCode(...sample);
+  if (cache.has(key)) return cache.get(key);
+  const result = matchCandidates(sample,tier,rows,front);
+  if (cache.size >= 128) cache.delete(cache.keys().next().value);
+  cache.set(key,result);
+  return result;
+}
+function matchCandidates(
   sample,
   tier,
   rows = visibleRows(sample),

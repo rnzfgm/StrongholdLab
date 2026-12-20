@@ -5,8 +5,11 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = {
   wasm: location.origin + "/ort-wasm-simd-threaded.wasm",
 };
-import { enhance } from "./sprites";
-let ready;
+import { enhance, warmSprites } from "./sprites";
+let ready, lastOCR;
+export function warmModels() {
+  return Promise.all([warmOCR(), warmSprites()]);
+}
 export function warmOCR() {
   return (ready ??= Promise.all([
     ort.InferenceSession.create("/rec.onnx"),
@@ -235,11 +238,27 @@ export async function scan(img, compact) {
     const [model, keys] = await warmOCR();
     // Bound peak tensor memory on mobile. Each output row has 6600+ classes.
     const batch = 8;
-    for (let offset = 0; offset < boxes.length; offset += batch) {
-      const count = Math.min(batch, boxes.length - offset);
+    // Reuse only byte-identical OCR inputs from the preceding scan. Changes to
+    // price, funds, timers or text still run through the recognizer.
+    const stride = 3 * size;
+    const missing = [];
+    for (let i=0; i<boxes.length; i++) {
+      let j = i*stride;
+      const end = j+stride;
+      if (lastOCR && end <= lastOCR.data.length) {
+        while (j < end && data[j] === lastOCR.data[j]) j++;
+      }
+      if (j === end) lines[i] = lastOCR.lines[i];
+      else missing.push(i);
+    }
+    for (let offset = 0; offset < missing.length; offset += batch) {
+      const indices = missing.slice(offset, offset+batch);
+      const count = indices.length;
+      const inputData = new Float32Array(count * stride);
+      indices.forEach((k,i)=>inputData.set(data.subarray(k*stride,(k+1)*stride),i*stride));
       const input = new ort.Tensor(
         "float32",
-        data.subarray(offset * 3 * size, (offset + count) * 3 * size),
+        inputData,
         [count, 3, h, w],
       );
       const out = (await model.run({ [model.inputNames[0]]: input }))[
@@ -247,8 +266,7 @@ export async function scan(img, compact) {
       ];
       try {
         let [, steps, n] = out.dims;
-        lines.push(
-          ...boxes.slice(offset, offset + count).map((_, i) => {
+        indices.forEach((slot, i) => {
             let s = "",
               last = 0;
             for (let j = 0; j < steps; j++) {
@@ -259,14 +277,14 @@ export async function scan(img, compact) {
               if (b && last !== b) s += keys[b] || "";
               last = b;
             }
-            return s.trim().replace(/^[～合(](?=\d)/, "");
-          }),
-        );
+            lines[slot] = s.trim().replace(/^[～合(](?=\d)/, "");
+        });
       } finally {
         out.dispose();
         input.dispose();
       }
     }
+    lastOCR = { data, lines: lines.slice() };
   } catch (error) {
     console.error(error);
     return {

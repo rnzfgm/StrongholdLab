@@ -24,6 +24,10 @@ function load(url) {
   return sessions.get(url);
 }
 
+export function warmSprites() {
+  return Promise.all([load(classifier), load(locator)]);
+}
+
 async function predict(session, images, width, height, key) {
   const n = width * height;
   const input = new Float32Array(images.length * 3 * n);

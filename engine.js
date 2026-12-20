@@ -96,7 +96,7 @@ export function evaluate(names, bench, s) {
   }
   return { active, score, high, progress };
 }
-export function solve(s) {
+function search(s, cap) {
   const owned = s.field.concat(s.bench);
   const sales = s.gold != null && s.allowSales !== false;
   const funds = s.gold ?? 0;
@@ -144,7 +144,7 @@ export function solve(s) {
       rest.some((x) => !x.value || possible - x.value >= deficit)
     )
       return;
-    if (++tested > 400000) {
+    if (++tested > cap) {
       cut = true;
       return;
     }
@@ -240,5 +240,60 @@ export function solve(s) {
     }
   }
   visit(0, 0, budget);
-  return { plans, tested: Math.min(tested, 400000), cut, current };
+  return { plans, tested: Math.min(tested, cap), cut, current };
+}
+
+// A pair consumes both originals on purchase. Resolve it before lineup search
+// so neither copy can be sold to fund its own promotion.
+export function solve(s) {
+  const current = evaluate(s.field, s.bench, s);
+  const owned = s.field.concat(s.bench);
+  const ordinary = [], offers = new Map();
+  const copies = new Map();
+  for (const n of owned) copies.set(n, (copies.get(n) || 0) + 1);
+  const cards = s.shop.filter(p => o[p.name] && Number.isFinite(p.cost) && p.cost >= 0)
+    .sort((x,y) => x.cost - y.cost);
+  for (const p of cards) {
+    const n = p.name, count = copies.get(n) || 0;
+    if (count < 2) {
+      // Do not plan an unmodelled triple from multiple fresh shop slots.
+      if (count + ordinary.filter(x => x.name === n).length < 2) ordinary.push(p);
+      continue;
+    }
+    if (count !== 2 || offers.has(n) || !s.field.includes(n) ||
+        s.elite.includes(n) || s.gold == null) continue;
+    const links = o[n][1].filter(k => current.active.includes(k));
+    if (links.length) offers.set(n, {name:n, cost:p.cost, links});
+  }
+  const pairs = [...offers.values()];
+  if (!pairs.length) return search({...s, shop: ordinary}, 400000);
+
+  const plans = [];
+  let tested = 0, cut = false;
+  // Normal stores have few slots. Bound manually entered oversized simulations.
+  const branches = Math.min(2 ** pairs.length, 256);
+  if (pairs.length > 8) cut = true;
+  for (let mask = 0; mask < branches; mask++) {
+    const promotions = pairs.slice(0,8).filter((_,i) => mask & (1 << i));
+    const promoted = promotions.map(p => p.name);
+    const cost = promotions.reduce((v,p) => v+p.cost,0);
+    const keep = n => !promoted.includes(n);
+    const state = {
+      ...s, shop:ordinary, gold:s.gold-cost,
+      field:s.field.filter(keep).concat(promoted),
+      bench:s.bench.filter(keep),
+      lock:[...new Set(s.lock.concat(promoted))],
+      elite:s.elite.concat(promoted),
+    };
+    const branch = search(state, Math.floor((400000-tested)/(branches-mask)));
+    tested += branch.tested;
+    cut ||= branch.cut;
+    for (const p of branch.plans) {
+      // Value a free choice conservatively. Its unknown identity earns no tags.
+      plans.push({...p, promotions, buy:promoted.concat(p.buy), cost:p.cost+cost,
+        key:JSON.stringify([p.key,promoted]), rank:p.rank+8*promotions.length-cost*.22});
+    }
+  }
+  plans.sort((a,b)=>b.rank-a.rank);
+  return {current, plans:plans.slice(0,3), tested, cut};
 }

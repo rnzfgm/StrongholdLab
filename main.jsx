@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import db from "./db.json";
 import { modes, tiers, price } from "./engine";
+import { snapshot } from "./snapshots";
 import { captureFrame } from "./capture";
 import "./style.css";
 import "./terminal.css";
@@ -29,7 +30,7 @@ const blank = () => ({
   round: null,
   gold: null,
   limit: 8,
-  capacity: 9,
+  capacity: 10,
   upgrade: null,
   field: [],
   bench: [],
@@ -114,6 +115,8 @@ function App() {
     [type, D] = useState("干员"),
     [drag, G] = useState(false);
   const file = useRef();
+  const matcher = useRef(null);
+  useEffect(() => () => matcher.current?.terminate(), []);
   const [mobile, setMobile] = useState(
     () => matchMedia("(max-width:740px), (pointer:coarse)").matches,
   );
@@ -181,6 +184,8 @@ function App() {
     }
   }
   function reset(next = blank(), page = 0) {
+    matcher.current?.terminate();
+    matcher.current = null;
     U("");
     F([]);
     A([]);
@@ -214,6 +219,13 @@ function App() {
     let stage = "图片解码";
 
     try {
+      const digest = await crypto.subtle.digest("SHA-256", await f.arrayBuffer());
+      const imageId = Array.from(new Uint8Array(digest)).join(".");
+      if (url && imageId === s.imageId && !s.ocrFailed) {
+        M("与当前截图相同，保留已有校正和建议。");
+        URL.revokeObjectURL(u);
+        return;
+      }
       const img = new Image();
       img.src = u;
       await img.decode();
@@ -263,27 +275,20 @@ function App() {
         base = blank();
       }
       if (tot || s.round) save();
-      let past = base.past.slice();
-      if (base.round)
-        past.push({
-          round: base.round,
-          layers: base.layers,
-          field: base.field,
-          gold: base.gold,
-        });
       const next = {
         ...blank(),
+        ...snapshot(base, r),
+        ...(imageId === base.imageId && r.round === base.round
+          ? { index:base.index, observations:base.observations, past:base.past }
+          : {}),
+        imageId,
         ocrFailed: !!r.ocrFailed,
         id: base.id,
-        past: past.slice(-40),
         known: base.known,
         mode: base.mode,
         targets: base.targets,
-        round: r.round,
-        gold: r.gold,
-        upgrade: r.upgrade,
-        layers: r.layers,
-        shop: r.shop,
+        prices: base.prices,
+        capacity: base.capacity,
         limit: Math.max(
           1,
           r.spots.filter((t) => t.zone === "field").length + (r.free || 0),
@@ -293,16 +298,17 @@ function App() {
       stage = "干员匹配";
       let manual = false;
       const found = await new Promise((resolve, reject) => {
-        const worker = new Worker(
+        const worker = matcher.current ??= new Worker(
           new URL("./identify.worker.js", import.meta.url),
           { type: "module" },
         );
         worker.onmessage = (e) => {
-          worker.terminate();
+          worker.onmessage = null;
           resolve(e.data);
         };
         worker.onerror = (e) => {
           worker.terminate();
+          matcher.current = null;
           reject(e);
         };
         worker.postMessage({
@@ -335,6 +341,9 @@ function App() {
           found.filter((p) => p.auto === "-" && p.zone === "field").length,
       );
       next.keep = base.keep || [];
+      const visible = [...next.field, ...next.bench];
+      next.elite = base.elite.filter(n => visible.includes(n));
+      next.previousElite = base.elite;
       next.allowSales = base.allowSales !== false;
       next.harmonyHigh = !!base.harmonyHigh;
       next.previousLocks = base.lock;
@@ -354,7 +363,7 @@ function App() {
           (manual ? "干员模型不可用，请手动核对人选。" : "") +
           (r.round && base.round
             ? r.round === base.round
-              ? "同回合更新"
+              ? "第 " + r.round + " 回合 · 第 " + next.index + " 张截图"
               : "第 " + base.round + " → " + r.round + " 回合，已重新识别"
             : "已读取新画面") +
           (img.width < 1000 ? " · 低分辨率，需核对缺员与价格" : "") +
@@ -388,6 +397,8 @@ function App() {
     const change = { known };
     if (!n && p.zone === "field") change.limit = Math.max(1, s.limit - 1);
     if (n) {
+      if (s.previousElite?.includes(n) && !s.elite.includes(n))
+        change.elite = [...s.elite, n];
       if (s.previousLocks?.includes(n) && !s.lock.includes(n))
         change.lock = [...s.lock, n];
       change[p.zone] = [...s[p.zone], n];
@@ -414,10 +425,13 @@ function App() {
       field: [...s.field],
       bench: [...s.bench],
       lock: [...s.lock],
+      elite: [...s.elite],
     };
     for (const p of approved) {
       const n = p.choices[0].name;
       change[p.zone].push(n);
+      if (s.previousElite?.includes(n) && !change.elite.includes(n))
+        change.elite.push(n);
       if (s.previousLocks?.includes(n) && !change.lock.includes(n))
         change.lock.push(n);
     }
@@ -1039,6 +1053,16 @@ function App() {
                 <section className="result">
                   <small>TACTICAL REPORT</small>
                   <h2>本回合建议</h2>
+                  {s.observations?.length > 0 && (
+                    <details className="observations">
+                      <summary>第 {s.round} 回合 · 第 {s.index} 张截图　查看本回合记录</summary>
+                      <p>建议只使用最新画面。资金变化包含买卖、刷新等操作。</p>
+                      <p>当前资金 {s.gold ?? "未知"} · 当前商店 {s.shop.map(p => p.name || "未识别").join("、") || "未读取"}</p>
+                      {s.observations.slice().reverse().map(t => (
+                        <p key={t.index}>第 {t.index} 张 · 资金 {t.gold ?? "未知"} · {t.shop.map(p => p.name).join("、") || "未读取"}</p>
+                      ))}
+                    </details>
+                  )}
                   {url && s.ocrFailed && (
                     <button
                       onClick={async () => {
@@ -1161,8 +1185,22 @@ function App() {
                             ? "　先卖 " + p.sell.join("、") + " → "
                             : "　"}
                           {p.buy.length ? "买 " + p.buy.join("、") : "保留资金"}
+                          {p.promotions?.length > 0 && " · 三合一"}
                           　<span>　余 {p.balance}</span>
                         </summary>
+                        {p.promotions?.map(({name, links, cost}) => (
+                          <div className="tier" key={name}>
+                            <strong>{preview ? "待核对 · " : ""}三合一 · {name} → 精锐</strong>
+                            已有 2 名，花 {cost} 资金买第 3 名。{links.join("、")}已激活。
+                            {s.field.filter(n => n === name).length === 2
+                              ? "合成后空出 1 个上场位。"
+                              : "合成后空出 1 个待机位。"}
+                            晋升奖励可免费三选一，比调度中心高一阶（最高Ⅵ阶）。选完再截图，奖励人选尚未计入阵容。
+                          </div>
+                        ))}
+                        {p.buy.length > 0 && s.bench.length >= s.capacity && (
+                          <p className="warn">待机区已满。购买前先确认能否直接合成，或腾出待机格。召唤物也可能占格。</p>
+                        )}
                         {p.sell.length > 0 && (
                           <p className="warn">
                             出售{" "}
@@ -1213,7 +1251,10 @@ function App() {
                         <p>
                           轮换下场　
                           {p.bench
-                            .filter((n) => s.field.includes(n))
+                            .filter((n,j) => {
+                              const leaving = s.field.filter(x=>x===n).length - p.field.filter(x=>x===n).length;
+                              return p.bench.slice(0,j).filter(x=>x===n).length < leaving;
+                            })
                             .join("、") || "无"}
                         </p>
                         <h4>上场　{p.field.join("、") || "空"}</h4>
@@ -1237,7 +1278,7 @@ function App() {
                     <p>
                       {result.tested.toLocaleString()} 组候选
                       {result.cut ? " · 已达搜索上限" : ""}
-                      　按盟约、层数、等阶与偏好估分。未模拟合成、站位、装备或随机刷新。
+                      　按盟约、层数、等阶与偏好估分。已考虑在场且盟约激活的二等一。未模拟站位、装备或随机刷新。
                     </p>
                   )}
                 </section>
@@ -1393,7 +1434,7 @@ createRoot(document.getElementById("root")).render(<App />);
 if (!navigator.connection?.saveData) {
   window.addEventListener(
     "load",
-    () => import("./scan").then((m) => m.warmOCR()).catch(() => {}),
+    () => import("./scan").then((m) => m.warmModels()).catch(() => {}),
     { once: true },
   );
 }

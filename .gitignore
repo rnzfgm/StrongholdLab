@@ -34,3 +34,4 @@ __pycache__/
 !detect.py
 !locator.test.mjs
 !fusion.test.mjs
+!refresh.test.mjs

@@ -41,3 +41,41 @@ assert.equal(Object.values(tiers).filter((t) => t.high).length, 17);
 console.log(
   "OK: funding, protected units, capacity, tiers, duplicate operators, reserve",
 );
+
+const pair = {
+  field: ["空弦", "截云"], bench: ["空弦", "杰克"], limit: 2,
+  shop: [{name:"空弦",cost:3}], targets:[], gold:2,
+};
+const promoted=best(pair);
+assert.deepEqual(promoted.sell,["杰克"]);
+assert.deepEqual(promoted.buy,["空弦"]);
+assert.equal(promoted.balance,0);
+assert.deepEqual(promoted.promotions[0].links,["精准"]);
+assert.equal(promoted.field.concat(promoted.bench).filter(n=>n==="空弦").length,1);
+assert.deepEqual(best({...pair,keep:["杰克"]}).buy,[]);
+assert.deepEqual(best({...pair,gold:3,elite:["空弦"]}).buy,[]);
+assert.deepEqual(best({...pair,gold:3,field:["截云"],bench:["空弦","空弦"]}).buy,[]);
+assert.deepEqual(best({...pair,gold:3,field:["空弦"]}).buy,[]);
+assert.equal(best({...pair,gold:3,field:["空弦","空弦","截云"],bench:[],limit:3}).field.length,2);
+assert(best({...pair,gold:3,elite:["截云"]}).active.includes("绝技"));
+assert.deepEqual(best({...pair,gold:null}).buy,[]);
+const double=best({...pair,gold:6,bench:["截云","空弦"],shop:[...pair.shop,{name:"截云",cost:3}]});
+assert.equal(double.promotions.length,2);
+assert.equal(double.balance,0);
+assert.equal(double.bench.length,0);
+import {snapshot} from "./snapshots.js";
+const start={...s, round:5,past:[]};
+const next=snapshot(start,{round:5,gold:1,shop:pair.shop,layers:{炎:15}});
+assert.equal(next.index,2);
+assert.equal(next.observations[0].shop[0].name,"仇白");
+assert.equal(next.shop.length,1);
+assert.equal(next.past.length,0);
+const third=snapshot({...start,...next},{round:5,gold:0,shop:[],layers:{炎:15}});
+assert.equal(third.index,3);
+assert.equal(third.observations.length,2);
+const jump=snapshot({...start,...third},{round:8,gold:7,shop:[],layers:{}});
+assert.equal(jump.past.length,1);
+assert.equal(jump.past[0].gold,0);
+assert.equal(jump.index,1);
+assert.equal(jump.observations.length,0);
+console.log("OK: promotion, financing, same-round shop snapshots and skipped rounds");
