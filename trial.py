@@ -1,0 +1,118 @@
+"""Synthetic sprite-only pilot. Run from project root after derive.mjs."""
+from pathlib import Path
+import json
+import time
+import numpy as np
+from PIL import Image
+import torch
+from torch import nn
+import torch.nn.functional as F
+
+out = Path('output/trial')
+out.mkdir(exist_ok=True)
+torch.manual_seed(42)
+torch.set_num_threads(2)
+device = 'cuda'
+print(torch.cuda.get_device_name(), torch.__version__, flush=True)
+rows = json.loads(Path('output/models/index.json').read_text('utf8'))
+names = sorted({r[0] for r in rows})
+poses = []
+for name, skin, url in rows:
+    file = ('back_' if '/back/' in url else '') + url.split('/')[-1] + '.png'
+    with Image.open(Path('output/pose') / file) as im:
+        poses.append(np.array(im.convert('RGBA').resize((88,96), Image.Resampling.BOX)))
+bank = torch.tensor(np.stack(poses), device=device).permute(0,3,1,2).float()/255
+bank[:,:3] *= bank[:,3:]
+labels = torch.tensor([names.index(r[0]) for r in rows], device=device)
+y, x = torch.meshgrid(torch.arange(34,device=device)+.5,torch.arange(30,device=device)+.5,indexing='ij')
+batch = 128
+# Use unrelated gameplay frames for textured backgrounds, never evaluation crops.
+rng = np.random.default_rng(42)
+tiles = []
+for file in sorted(Path('output').glob('BV1VC*.png'))[:40]:
+    with Image.open(file) as im:
+        frame = np.asarray(im.convert('RGB').resize((400,225)))
+    for _ in range(80):
+        i,j = rng.integers([35,55],[133,320])
+        tiles.append(frame[i:i+34,j:j+30])
+if tiles:
+    tiles = torch.tensor(np.stack(tiles),device=device).permute(0,3,1,2).float()/255
+print('backgrounds',len(tiles))
+
+def rand(ch=1, size=1):
+    return torch.rand(batch,ch,size,size,device=device)
+
+def sprite(index, dx, dy):
+    scale = .85 + rand()*.32
+    u = (x-15-dx)*torch.sign(rand()-.5)*5/88/scale
+    v = ((y-29-dy)*5/scale+73)/96
+    grid = torch.cat([u,v],1).permute(0,2,3,1)
+    return F.grid_sample(bank[index],grid,align_corners=False)
+
+def generate():
+    idx = torch.randint(len(rows),(batch,),device=device)
+    fg = sprite(idx, rand()*3-1.5, rand()*4-2)
+    base = .18 + rand(3)*.66
+    sand = torch.tensor([.84,.68,.48],device=device).view(1,3,1,1)
+    base = torch.where(rand()<.45, sand + rand()*.22-.11, base)
+    bg = base + F.interpolate(rand(3,5)-.5,(34,30),mode='bilinear')*.25
+    if len(tiles):
+        bg = torch.where(rand()<.88,tiles[torch.randint(len(tiles),(batch,),device=device)],bg)
+    img = fg[:,:3] + bg*(1-fg[:,3:])
+    other = sprite(torch.randint(len(rows),(batch,),device=device),rand()*16-8,rand()*10+11)
+    img = torch.where(rand()<.35,other[:,:3]+img*(1-other[:,3:]),img)
+    bar = ((y-rand()*24).abs()<1.4) & ((x-15).abs()<8) & (rand()<.14)
+    img = torch.where(bar,rand(),img)
+    blur = rand()*.38
+    img = img*(1-blur)+F.avg_pool2d(img,3,1,1)*blur
+    img = img*(.76+rand()*.44) + rand(3)*.08-.04 + torch.randn_like(img)*.032
+    return img.clamp(0,1)*2-1, labels[idx]
+
+layers = []
+channels = 3
+for width in (32,64,96):
+    for _ in range(2):
+        layers.extend([nn.Conv2d(channels,width,3,padding=1,bias=False),nn.BatchNorm2d(width),nn.ReLU()])
+        channels = width
+    layers.append(nn.MaxPool2d(2))
+model = nn.Sequential(*layers,nn.Flatten(),nn.Linear(96*4*3,256),nn.BatchNorm1d(256),
+                      nn.ReLU(),nn.Linear(256,len(names))).to(device)
+steps = 1800
+opt = torch.optim.AdamW(model.parameters(),lr=.003)
+schedule = torch.optim.lr_scheduler.OneCycleLR(opt,.003,total_steps=steps,pct_start=.12)
+start = time.monotonic()
+for step in range(1,steps+1):
+    inputs,target = generate()
+    opt.zero_grad(set_to_none=True)
+    logits = model(inputs)
+    loss = F.cross_entropy(logits,target)
+    loss.backward()
+    opt.step()
+    schedule.step()
+    if step%200==0 or step==1:
+        print(step, 'loss',round(loss.item(),3),'seconds',round(time.monotonic()-start,1),
+              'peak MiB reserved',torch.cuda.max_memory_reserved()//2**20,flush=True)
+        torch.save(model.state_dict(),out/'pilot.pt')
+
+model.eval()
+with torch.no_grad():
+    hits = 0
+    for _ in range(20):
+        inputs,target = generate()
+        hits += (model(inputs).argmax(1)==target).sum().item()
+    print('fresh synthetic, shared poses',hits,20*batch)
+    for file in ['spot','12256bb7','51498abd']:
+        path = Path('output')/(file+'.json')
+        if not path.exists(): continue
+        spots = json.loads(path.read_text('utf8'))
+        real = torch.tensor([s['sample'] for s in spots],device=device).view(-1,34,30,4)
+        scores = model(real[:,:,:,:3].permute(0,3,1,2).float()/127.5-1).softmax(1)
+        predictions = [[(names[i],round(float(row[i]),4)) for i in row.topk(3).indices.tolist()] for row in scores.cpu()]
+        (out/(file+'.json')).write_text(json.dumps(predictions,ensure_ascii=False),'utf8')
+        if file=='spot' and Path('visual.json').exists():
+            truth = json.loads(Path('visual.json').read_text('utf8'))
+            assert len(predictions)==len(truth)
+            print('real top1/top3', [sum(t['name'] in dict(p[:k]) for t,p in zip(truth,predictions)) for k in (1,3)],len(truth))
+(out/'names.json').write_text(json.dumps(names,ensure_ascii=False),'utf8')
+torch.onnx.export(model.cpu(),torch.zeros(1,3,34,30),str(out/'pilot.onnx'),opset_version=17,
+                  input_names=['rgb'],output_names=['logits'],dynamic_axes={'rgb':{0:'n'},'logits':{0:'n'}})

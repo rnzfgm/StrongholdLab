@@ -62,6 +62,10 @@ npm run deploy 在本地测试、构建并通过已授权的 Wrangler 发布到�
 
 把 `WINDOW_SAMPLE` 和 `ARCADE_SAMPLE` 分别设为本地的窗口版和蓝色主题测试截图路径后运行 `node phone.test.mjs`。该用例检查指定样本的回合、资金、升本费和 11 件商品。设置 `BLOCK=1` 可模拟文字模型下载失败。测试原图不随仓库分发。
 
+## 小人识别实验
+
+[本地训练与实测结果](docs/pilot.md) · 试验模型尚未上线。
+
 ## 版本同步
 
 本地开发主工作区通过 Git post-commit 钩子在 main 每次提交后推送到 origin，推送失败时应手动核对。克隆项目不会复制本地钩子。线上发布单独执行 npm run deploy，避免将未验证版本直接推送至生产。

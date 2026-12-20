@@ -28,3 +28,6 @@ visual.json
 __pycache__/
 
 !phone.test.mjs
+
+!trial.py
+!pilot.test.mjs
