@@ -31,3 +31,5 @@ __pycache__/
 
 !trial.py
 !pilot.test.mjs
+!detect.py
+!locator.test.mjs
