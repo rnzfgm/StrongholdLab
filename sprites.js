@@ -1,5 +1,6 @@
 import * as ort from "onnxruntime-web/wasm";
 import labels from "./sprite-labels.json";
+import portraits from "./portraits.onnx?url";
 import classifier from "./sprites.onnx?url";
 import locator from "./locator.onnx?url";
 import { combineLocations } from "./locator";
@@ -107,4 +108,25 @@ export async function enhance(ctx, px, initial, standardLow) {
     });
   }
   return results;
+}
+
+// Shop art and deployed sprites have different crops and label sets.
+export async function readFaces(ctx,slots) {
+  const net=await load(portraits);
+  if(!net)return [];
+  const c=document.createElement("canvas");
+  c.width=c.height=32;
+  const g=c.getContext("2d",{willReadFrequently:true});
+  const images=slots.map(({x,y,size})=>{
+    g.drawImage(ctx.canvas,x-size/2,y-size/2,size,size,0,0,32,32);
+    return g.getImageData(0,0,32,32).data;
+  });
+  const values=await predict(net,images,32,32,"logits");
+  return slots.map((_,i)=>{
+    const row=values.subarray(i*labels.length,(i+1)*labels.length);
+    const max=Math.max(...row);
+    const index=row.indexOf(max);
+    return {name:index<labels.length-1?labels[index]:null,
+      confidence:1/row.reduce((sum,v)=>sum+Math.exp(v-max),0)};
+  });
 }

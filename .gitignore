@@ -38,3 +38,8 @@ __pycache__/
 !operations.test.mjs
 !gear_data.py
 !speed.test.mjs
+!train_faces.py
+!alt_faces.py
+!faces.py
+!hdtest.mjs
+!hdscore.mjs

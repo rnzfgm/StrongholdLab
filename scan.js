@@ -8,7 +8,7 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = {
   wasm: location.origin + "/ort-wasm-simd-threaded.wasm",
 };
-import { enhance, warmSprites } from "./sprites";
+import { enhance, warmSprites, readFaces } from "./sprites";
 let ready, lastOCR;
 export function warmModels() {
   return Promise.all([warmOCR(), warmSprites()]);
@@ -117,7 +117,18 @@ export async function scan(img, compact, prepare) {
     const i = color(x, 1040);
     if (px[i] > 150 && px[i + 1] > 150 && px[i + 2] > 150) light++;
   }
-  const arcade = small && light > 90;
+  // Dimmed, unaffordable cards lose their white footer, but retain the blue tabs.
+  let tabs=0;
+  for (let x=380;x<1730;x+=4) {
+    for(let y=830;y<=867;y+=3) {
+      const i=color(x,y);
+      if(px[i+2]>90 && px[i+2]>px[i]*1.65 && px[i+2]>px[i+1]*1.4) {
+        tabs++;
+        break;
+      }
+    }
+  }
+  const arcade = small && (light > 90 || tabs>32);
   const wide = img.width / img.height > 1.83;
 
   const d = wide
@@ -140,7 +151,7 @@ export async function scan(img, compact, prepare) {
   for (let i = 0; i < 6; i++) {
     let x = end - d * (i + 0.5);
     boxes.push(
-      [x + (arcade ? -20 : 18), y, arcade ? 140 : d - 58, arcade ? 32 : 35],
+      [x + (arcade ? -3 : 18), y, arcade ? 174 : d - 58, arcade ? 32 : 35],
       [x + (arcade ? 51 : 0), sy, 44, 30],
     );
   }
@@ -197,6 +208,11 @@ export async function scan(img, compact, prepare) {
     [compactShop ? 1703 + shift : 1673, ry + 42, 77, 38],
     [rx + 28, ry + 42, 78, 38]
   );
+  // Retry a narrower card caption only when a wide arcade caption was unclear.
+  const retryStart=boxes.length;
+  if(arcade)for(let j=0;j<6;j++)boxes.push([end-d*(j+.5)-20,y,140,32]);
+  const counterRetry=boxes.length;
+  if(arcade)boxes.push([boxes[0][0],sy-6,53,30]);
   const enhancement = boxes.length;
   if (img.width < 1100) {
     for (let i = 0; i < 15; i++) boxes.push(boxes[i]);
@@ -269,7 +285,7 @@ export async function scan(img, compact, prepare) {
     // Reuse only byte-identical OCR inputs from the preceding scan. Changes to
     // price, funds, timers or text still run through the recognizer.
     const stride = 3 * size;
-    const widths=boxes.map((b,i)=>i>=controlsStart && i<enhancement && b[2]*h/b[3]<=100 ? 128 : w);
+    const widths=boxes.map((b,i)=>i>=controlsStart && i<retryStart && b[2]*h/b[3]<=100 ? 128 : w);
     const missing = [];
     for (let i=0; i<boxes.length; i++) {
       let j = i*stride;
@@ -324,11 +340,15 @@ export async function scan(img, compact, prepare) {
         }
       }
     }
-    const primary=missing.filter(i=>i<tagStart || (i>=controlsStart && i<enhancement));
+    const primary=missing.filter(i=>i<tagStart || (i>=controlsStart && i<retryStart));
     const narrow=i=>widths[i]<w;
     await recognize(primary.filter(narrow),128);
     await recognize(primary.filter(i=>!narrow(i)),w);
     const named=i=>catalog.some(n=>lines[i].includes(n));
+    const retries=missing.filter(i=>i>=retryStart && i<counterRetry &&
+      !named(3+2*(i-retryStart)) && lines[4+2*(i-retryStart)]!=="");
+    if(arcade && !/^\d{1,2}$/.test(lines[0]) && missing.includes(counterRetry))retries.push(counterRetry);
+    await recognize(retries,w);
     await recognize(missing.filter(i=>{
       if(i<enhancement)return false;
       const j=i-enhancement;
@@ -365,6 +385,26 @@ export async function scan(img, compact, prepare) {
         lines[i] = alt;
     }
   }
+  const slots=[];
+  for(let i=3;i<=13;i+=2){
+    const j=(i-3)/2;
+    if(arcade && !catalog.some(k=>lines[i].includes(k)) &&
+       catalog.some(k=>k.length>=2 && lines[retryStart+j].includes(k)))
+      lines[i]=lines[retryStart+j];
+    if(num(i+1)!=null && !catalog.some(k=>lines[i].includes(k)) &&
+       !/确认购买|无法购买|升级/.test(lines[i]))
+      slots.push({i,x:end-d*(j+.5)+d*.215,y:sy+71,size:d*.44});
+  }
+  const faces=new Map();
+  if(slots.length){
+    // Weak connections should not hold up a recommendation for optional artwork.
+    let timeout;
+    const votes=await Promise.race([
+      readFaces(ctx,slots).catch(()=>[]),
+      new Promise(resolve=>{timeout=setTimeout(()=>resolve([]),250)})
+    ]).finally(()=>clearTimeout(timeout));
+    votes.forEach((v,j)=>faces.set(slots[j].i,v));
+  }
   let shop = [],
     layers = {};
   for (let i = 13; i >= 3; i -= 2) {
@@ -394,6 +434,21 @@ export async function scan(img, compact, prepare) {
       if((best.loss<32 || single) && best.tier===db.o[guesses[0]][0])name=guesses[0];
     }
     const raw = lines[i].replace(/[^一-龥a-zA-Z]/g, "");
+    // Resolve a single corrupted character only if the remaining name and
+    // a complete covenant independently point to one operator.
+    if (!name && labels.length && num(i+1)!=null && raw.length>=2) {
+      const possible=Object.keys(db.o).filter(n=>{
+        if(n.length<2 || !labels.every(k=>db.o[n][1].includes(k)))return false;
+        const text=raw.replace(/^[a-zA-Z](?=[一-龥])/,"");
+        return n.length===text.length && [...n].filter((c,j)=>c!==text[j]).length===1;
+      });
+      if(possible.length===1 && labels.length>=2) name=possible[0];
+      else if(possible.length===1 && labels.length===1 && db.o[possible[0]][1].length===2) {
+        const tag=lines.slice(tagStart+i-3,tagStart+i-1).join("");
+        const other=db.o[possible[0]][1].find(k=>k!==labels[0]);
+        if(other && [...other].some(c=>tag.includes(c)))name=possible[0];
+      }
+    }
     const near = Object.keys({ ...db.o, ...db.e }).filter((k) => {
       if (k.length < 3 || raw.length < 2 || Math.abs(raw.length - k.length) > 1)
         return false;
@@ -412,7 +467,19 @@ export async function scan(img, compact, prepare) {
       }
       return miss + k.length - j + raw.length - m <= 1;
     });
-    const guess =
+    if (!name && num(i+1)!=null && raw.length>=3 && !labels.length) {
+      const equipment=Object.keys(db.e).filter(k=>db.e[k][0]===num(i+1) &&
+        (k.startsWith(raw)|| (raw.length===k.length && [...k].filter((c,j)=>c!==raw[j]).length===1)));
+      if(equipment.length===1)name=equipment[0];
+    }
+    const face=faces.get(i);
+    const faceName=face?.confidence>=.94 ? face.name : null;
+    const agrees=n=>n && [...n].some(c=>raw.includes(c));
+    if(!name && num(i+1)!=null && guesses.length===1 && new Set(labels).size>=2 &&
+       (agrees(guesses[0]) || faceName===guesses[0]))name=guesses[0];
+    if(!name && faceName && labels.length && labels.every(k=>db.o[faceName][1].includes(k)) &&
+       (agrees(faceName) || labels.length>=2)) name=faceName;
+    const guess = faceName && labels.length && labels.every(k=>db.o[faceName][1].includes(k)) ? faceName :
       near.length === 1 ? near[0] : guesses.length === 1 ? guesses[0] : null;
     if (
       !name &&
@@ -434,6 +501,7 @@ export async function scan(img, compact, prepare) {
         }
       if(bright<4) continue;
     }
+    if (/确认购买|无法购买/.test(lines[i])) name="";
     if (name || num(i + 1) != null || (guess && raw.length > 1))
       shop.push({
         name: name || "",
@@ -453,17 +521,22 @@ export async function scan(img, compact, prepare) {
     let a = lines[15 + i * 2].replace(/[！!]+$/, "");
     if (db.a[a]) layers[a] = num(16 + i * 2) ?? 0;
   });
-  let upgrade = null;
-  for (let j = extra; j < tagStart; j += 2)
-    if (lines[j + 1].includes("升") || lines[j + 1].includes("级"))
-      upgrade = num(j);
+  let upgrade = null, maxLevel=false;
+  for (let j = extra; j < tagStart; j += 2) {
+    if (lines[j+1].includes("满级")) maxLevel=true;
+    else if (/[升级]/.test(lines[j+1]) && num(j)!=null) upgrade=num(j);
+  }
   const controls = lines.slice(controlsStart, controlsStart+4);
+  // Do not advise upgrading when both the board and counters are unreliable.
+  const balance = num(0) ?? (arcade ? num(counterRetry) : null);
+  const unknownShop = shop.length && shop.every(item=>!item.name);
+  if (unknownShop || (num(1)==null && !initial.some(p=>p.zone==="field"))) upgrade=null;
   return {
     ...readControls(controls),
-    upgrade,
+    maxLevel, upgrade:maxLevel?null:upgrade,
     gear: inventory(px), spots: await spots,
-    gold: num(0),
-    round: num(1),
+    gold: balance,
+    round: num(1)>0 && num(1)<100 ? num(1) : null,
     free: num(2),
     shop,
     layers,

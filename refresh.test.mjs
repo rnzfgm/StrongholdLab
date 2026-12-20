@@ -50,6 +50,9 @@ try {
     }
     await p.locator(".observations summary").click();
     await p.locator(".observations").screenshot({path:"output/playwright/same.png"});
-    assert.equal(requests.length,3);
+    const core=requests.filter(url=>!url.includes("/portraits-"));
+    assert.equal(core.length,3);
+    assert.equal(new Set(core).size,3);
+    assert(requests.length<=4);
   }
 }finally{await b.close()}

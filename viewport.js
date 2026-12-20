@@ -59,9 +59,28 @@ export function viewport(img) {
       }
     }
   } else top = 0;
+  // Some recordings have bars above and below the game. Require two
+  // continuous black strips so dark scenery alone cannot move the viewport.
+  if (!top && h >= 720) {
+    const blackRow = y => {
+      let lit = 0;
+      for(let x=l+6;x<r-6;x+=5) {
+        const i=(y*1000+x)*4;
+        if(a[i]+a[i+1]+a[i+2]>42 && ++lit>3)return false;
+      }
+      return true;
+    };
+    let t=0,b=500;
+    while(t<90 && blackRow(t)) t++;
+    while(b>410 && blackRow(b-1)) b--;
+    if(t>=5 && b<=495 && Math.abs(t-(500-b))<=10 && t<90 && b>410){
+      top=t;
+      bottom=b;
+    }
+  }
   const width = (w * (r - l + 1)) / 1000,
     height = (h * (bottom - top)) / 500;
-  if (width / height < 1.5 || width / height > 2.1 || (!l && !top)) return img;
+  if (width / height < 1.5 || width / height > 2.45 || (!l && !top)) return img;
   const out = document.createElement("canvas");
   out.width = Math.round(width);
   out.height = Math.round(height);
