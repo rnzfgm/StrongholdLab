@@ -5,6 +5,7 @@ ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = {
   wasm: location.origin + "/ort-wasm-simd-threaded.wasm",
 };
+import { enhance } from "./sprites";
 let ready;
 export function warmOCR() {
   return (ready ??= Promise.all([
@@ -219,6 +220,17 @@ export async function scan(img, compact) {
         data[(i * 3 + k) * size + j] = p[j * 4 + 2 - k] / 127.5 - 1;
   });
   const lines = [];
+  const initial = badges(ctx, px, small, img.width < 1000, wide);
+  const enhanced = enhance(ctx, px, initial, img.width < 1000 && !small && !wide)
+    .catch(error => {
+      console.warn("Using template matches", error);
+      return initial;
+    });
+  // Never block the existing OCR/plate path on an optional download.
+  let timer;
+  const spots = Promise.race([enhanced, new Promise(resolve => {
+    timer = setTimeout(() => resolve(initial), 4500);
+  })]).finally(() => clearTimeout(timer));
   try {
     const [model, keys] = await warmOCR();
     // Bound peak tensor memory on mobile. Each output row has 6600+ classes.
@@ -259,7 +271,7 @@ export async function scan(img, compact) {
     console.error(error);
     return {
       ocrFailed: true,
-      spots: badges(ctx, px, small, img.width < 1000, wide),
+      spots: await spots,
       shop: [],
       layers: {},
       gold: null,
@@ -351,7 +363,7 @@ export async function scan(img, compact) {
       upgrade = num(j);
   return {
     upgrade,
-    spots: badges(ctx, px, small, img.width < 1000, wide),
+    spots: await spots,
     gold: num(0),
     round: num(1),
     free: num(2),

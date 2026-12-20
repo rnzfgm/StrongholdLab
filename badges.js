@@ -126,7 +126,7 @@ export function badges(ctx, px, small, low = false, wide = false) {
     }
   }
   const hud = !low && small ? upper(px, wide) : [];
-  return spots
+  const points = spots
     .concat(hud)
     .filter(
       (p) =>
@@ -147,8 +147,13 @@ export function badges(ctx, px, small, low = false, wide = false) {
           .some((t) => Math.abs(s.x - t.x) < 73 && Math.abs(s.y - t.y) < 71),
     )
     .sort((a, b) => a.x - b.x)
-    .slice(0, 26)
-    .map(({ x, y, tier: templateTier, loss }) => {
+    .slice(0, 26);
+  return cropSpots(ctx, px, small, low, points);
+}
+
+export function cropSpots(ctx, px, small, low, points) {
+  const w = small ? 36 : 39;
+  return points.map(({ x, y, tier: templateTier, loss }) => {
       const c = document.createElement("canvas");
       c.width = 92;
       c.height = 108;

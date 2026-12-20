@@ -33,3 +33,4 @@ __pycache__/
 !pilot.test.mjs
 !detect.py
 !locator.test.mjs
+!fusion.test.mjs

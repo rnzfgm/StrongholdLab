@@ -26,6 +26,7 @@ try {
       hasTouch: true,
       viewport: { width: 412, height: 915 },
     });
+    if (process.env.NO_SPRITES) await p.route("**/sprites-*.onnx", r => r.abort());
     if (process.env.BLOCK) await p.route("**/rec.onnx", (r) => r.abort());
     await p.goto(process.env.SITE_URL || "http://localhost:4173");
     await p.locator("input[type=file]").setInputFiles(file);
@@ -55,7 +56,7 @@ try {
         s.shop.map((p) => p.cost),
         prices,
       );
-      assert(s.pending <= 6);
+      assert(s.pending <= (round === 9 ? (process.env.NO_SPRITES ? 5 : 3) : 2));
       assert.equal(await p.getByText(/已排除 2 处疑似红灯装置/).count(), 1);
       await p.locator(".result summary").first().waitFor({ timeout: 10000 });
       assert.equal(await p.locator(".result .preview").count(), 1);

@@ -114,7 +114,10 @@ export function identify(spots, known, layers = {}) {
       (next?.loss ?? 100) - first.loss > 5
         ? first.name
         : "");
-    if (!learned && isMarker(p))
+    const prediction = p.prediction;
+    const modelOperator = prediction && db.o[prediction.name]?.[0] === p.tier;
+    // An overlapping red costume can look like the lamp on a beacon.
+    if (!learned && isMarker(p) && !(modelOperator && prediction.probability >= .75))
       return {
         ...p,
         choices,
@@ -225,6 +228,21 @@ export function identify(spots, known, layers = {}) {
           auto = winner.name;
       }
     }
+    // The model never replaces a user correction or decides an identity alone.
+    const best = choices[0];
+    if (!auto && best && prediction?.name === best.name &&
+        db.o[best.name][0] === p.tier && best.loss < 40) {
+      const linked = !reserve && db.o[best.name][1].some(tag => layers[tag] > 0);
+      const threshold = p.low ? .93 : linked ? .65 : .70;
+      if (prediction.probability >= threshold) auto = best.name;
+    }
+    if (p.supplemental && !learned &&
+        (prediction?.name !== auto || prediction.probability < .93)) auto = "";
+    // A strong conflicting prediction is useful for review, never for auto-approval.
+    if (!auto && modelOperator && prediction.probability >= .95 && best?.name !== prediction.name) {
+      const candidate = choices.find(c => c.name === prediction.name) || { name: prediction.name };
+      choices = [candidate, ...choices.filter(c => c.name !== prediction.name)].slice(0, 3);
+    }
     return { ...p, choices, covered, standard: choices, auto, learned };
   });
   const bench = new Set(
@@ -233,7 +251,7 @@ export function identify(spots, known, layers = {}) {
   for (const p of matches) {
     const choice = p.choices[0];
     if (
-      !p.auto &&
+      !p.auto && !p.supplemental &&
       p.y < 190 &&
       choice?.part === 0 &&
       choice.loss < 27 &&
