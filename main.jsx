@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import db from "./db.json";
 import { modes, tiers, price } from "./engine";
+import Operations from "./Operations.jsx";
 import { snapshot } from "./snapshots";
 import { captureFrame } from "./capture";
 import "./style.css";
@@ -31,6 +32,7 @@ const blank = () => ({
   gold: null,
   limit: 8,
   capacity: 10,
+  refreshes: null, refreshPrice: null, frozen: null, maxLevel: false,
   upgrade: null,
   field: [],
   bench: [],
@@ -152,6 +154,7 @@ function App() {
       draft.bench = s.bench.slice();
       for (const p of spots) draft[p.zone].push(p.choices[0].name);
       draft.allowSales = false;
+      draft.uncertain = true;
     }
     worker.postMessage(draft);
     return () => worker.terminate();
@@ -1053,6 +1056,8 @@ function App() {
                 <section className="result">
                   <small>TACTICAL REPORT</small>
                   <h2>本回合建议</h2>
+                  <Operations s={s} patch={patch} preview={preview}
+                    advice={incomplete ? {kind:"check",title:"先核对局面",reason:"确认干员、商品和余额后比较操作。"} : result?.advice}/>
                   {s.observations?.length > 0 && (
                     <details className="observations">
                       <summary>第 {s.round} 回合 · 第 {s.index} 张截图　查看本回合记录</summary>
@@ -1180,7 +1185,7 @@ function App() {
                     result.plans.map((p, i) => (
                       <details open={!i} key={p.key}>
                         <summary>
-                          {i ? "备选 " + i : "首选"}　
+                          {i ? "备选 " + i : result.advice?.kind==="buy" ? "首选" : "阵容试算"}　
                           {p.sell.length
                             ? "　先卖 " + p.sell.join("、") + " → "
                             : "　"}

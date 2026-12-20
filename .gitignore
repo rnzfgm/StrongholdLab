@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 dist/
 output/
 *.whl
@@ -35,3 +35,4 @@ __pycache__/
 !locator.test.mjs
 !fusion.test.mjs
 !refresh.test.mjs
+!operations.test.mjs

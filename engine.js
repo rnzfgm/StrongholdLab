@@ -297,3 +297,8 @@ export function solve(s) {
   plans.sort((a,b)=>b.rank-a.rank);
   return {current, plans:plans.slice(0,3), tested, cut};
 }
+
+// A free bench swap may already achieve the same covenant as a purchase.
+export function evaluateOwned(s) {
+  return search({...s, shop:[], allowSales:false},12000).plans[0];
+}

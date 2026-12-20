@@ -1,4 +1,4 @@
-﻿import { chromium } from "playwright";
+import { chromium } from "playwright";
 import assert from "node:assert/strict";
 const cases = [
   [
@@ -48,6 +48,10 @@ try {
       assert.equal(s.round, round);
       assert.equal(s.gold, gold);
       assert.equal(s.upgrade, 11);
+      assert.equal(s.frozen, false);
+      assert.equal(s.refreshes, round===9 ? 1 : 0);
+      assert.equal(s.refreshPrice, round===9 ? null : 1);
+      await p.locator('.operation[data-action="buy"]').waitFor();
       assert.deepEqual(
         s.shop.map((p) => p.name),
         names,

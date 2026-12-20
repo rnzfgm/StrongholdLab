@@ -1,3 +1,4 @@
+import { readControls } from "./operations";
 ﻿import { badges } from "./badges";
 import * as ort from "onnxruntime-web/wasm";
 import db from "./db.json";
@@ -173,6 +174,15 @@ export async function scan(img, compact) {
       [x, y - (arcade ? 33 : 53), 124, 27],
     );
   }
+  const controlsStart = boxes.length;
+  const compactShop = small && !wide;
+  const rx = compactShop ? 1881 + shift : 1869;
+  const ry = compactShop ? 720 : 676;
+  boxes.push(
+    [rx, ry, 135, 33], [rx, ry, 30, 30],
+    [compactShop ? 1703 + shift : 1673, ry + 42, 77, 38],
+    [rx + 28, ry + 42, 78, 38]
+  );
   const enhancement = boxes.length;
   if (img.width < 1100) {
     for (let i = 0; i < 15; i++) boxes.push(boxes[i]);
@@ -379,7 +389,9 @@ export async function scan(img, compact) {
   for (let j = extra; j < tagStart; j += 2)
     if (lines[j + 1].includes("升") || lines[j + 1].includes("级"))
       upgrade = num(j);
+  const controls = lines.slice(controlsStart, controlsStart+5);
   return {
+    ...readControls(controls),
     upgrade,
     spots: await spots,
     gold: num(0),

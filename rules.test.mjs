@@ -79,3 +79,30 @@ assert.equal(jump.past[0].gold,0);
 assert.equal(jump.index,1);
 assert.equal(jump.observations.length,0);
 console.log("OK: promotion, financing, same-round shop snapshots and skipped rounds");
+import {decide,readControls} from "./operations.js";
+assert.deepEqual(readControls(["FREE x2","","解冻","刷新"]),{refreshes:2,refreshPrice:null,frozen:true});
+assert.deepEqual(readControls(["","1","冻结","刷新"]),{refreshes:0,refreshPrice:1,frozen:false});
+assert.equal(readControls(["","1","",""] ).refreshPrice,null);
+const ops = { ...s,field:["空弦","截云"],bench:[],limit:2,shop:[{name:"杰克",cost:2}],
+  lock:["截云","空弦"],targets:["精准"],gold:5,upgrade:10,refreshes:0,refreshPrice:1,
+  allowSales:false,frozen:false,layers:{},mode:"综合" };
+const advice = patch=>{
+  const state={...ops,...patch};
+  return decide(state,solve(state));
+};
+assert.equal(advice({}).kind,"roll");
+assert.equal(advice({}).balance,4);
+assert.equal(advice({refreshes:1}).balance,5);
+assert.equal(advice({gold:1,shop:[{name:"雪猎",cost:3}]}).kind,"freeze");
+assert.equal(advice({gold:1,shop:[{name:"雪猎",cost:3}],frozen:true}).title,"保持冻结 · 留 雪猎");
+assert.equal(advice({gold:1,upgrade:0}).kind,"upgrade");
+assert.equal(advice({upgrade:2,refreshes:1}).balance,3);
+assert.equal(advice({upgrade:6}).kind,"hold");
+assert.equal(advice({upgrade:2,maxLevel:true}).kind,"roll");
+assert.equal(advice({frozen:true}).kind,"hold");
+assert.equal(advice({refreshes:null}).kind,"check");
+assert.equal(advice({shop:[{name:"",cost:3}]}).kind,"check");
+assert.equal(advice({gold:null}).kind,"check");
+assert.equal(advice({...pair,gold:3,refreshes:1}).kind,"buy");
+assert.equal(advice({...s,refreshes:1,allowSales:true}).kind,"buy");
+console.log("OK: reroll, freeze, upgrade, reserve and buy priorities");
