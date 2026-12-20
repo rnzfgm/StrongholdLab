@@ -1,3 +1,4 @@
+﻿import { upper } from "./upper.js";
 import { compressedSpots, rankAt } from "./rank.js";
 export function badges(ctx, px, small, low = false, wide = false) {
   const w = small ? 36 : 39,
@@ -124,9 +125,12 @@ export function badges(ctx, px, small, low = false, wide = false) {
         }
     }
   }
+  const hud = !low && small ? upper(px, wide) : [];
   return spots
+    .concat(hud)
     .filter(
       (p) =>
+        hud.includes(p) ||
         p.y > 190 ||
         (p.x > 540 &&
           p.x < 1430 &&

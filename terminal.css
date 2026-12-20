@@ -314,3 +314,24 @@ footer a:first-child {
     max-width: none;
   }
 }
+
+.preview {
+  padding: 14px;
+  margin: 14px 0;
+  border-left: 3px solid #ffcc75;
+  background: #332b22;
+}
+.preview strong {
+  font-size: 16px;
+  letter-spacing: 0;
+  color: #ffda99;
+}
+.preview p {
+  color: #e4d7cb;
+  margin: 8px 0;
+}
+.preview button {
+  border-color: #916f46;
+  background: #473621;
+  color: #ffe1b0;
+}

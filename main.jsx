@@ -106,6 +106,7 @@ function App() {
     [url, U] = useState(""),
     [spots, F] = useState([]),
     [recognized, A] = useState([]),
+    [markers, setMarkers] = useState([]),
     [result, R] = useState(null),
     [q, Q] = useState(""),
     [log, L] = useState(read),
@@ -125,8 +126,15 @@ function App() {
   const patch = (p) => S((old) => ({ ...old, ...p }));
   const tot = s.field.length + s.bench.length + s.shop.length,
     editing = !!(url || tot || s.round || tab === 1);
+  const preview =
+    spots.length > 0 && spots.every((p) => p.choices.length) && s.gold != null;
   useEffect(() => {
-    if (!tot || !s.limit || spots.length || (!url && s.pending)) {
+    if (
+      (!tot && !preview) ||
+      !s.limit ||
+      (spots.length && !preview) ||
+      (!url && s.pending)
+    ) {
       R(null);
       return;
     }
@@ -135,7 +143,14 @@ function App() {
       type: "module",
     });
     worker.onmessage = (ev) => R(ev.data);
-    worker.postMessage({ ...s, gold: s.gold, limit: s.limit ?? 0 });
+    const draft = { ...s };
+    if (preview) {
+      draft.field = s.field.slice();
+      draft.bench = s.bench.slice();
+      for (const p of spots) draft[p.zone].push(p.choices[0].name);
+      draft.allowSales = false;
+    }
+    worker.postMessage(draft);
     return () => worker.terminate();
   }, [s, spots]);
   useEffect(() => {
@@ -169,6 +184,7 @@ function App() {
     U("");
     F([]);
     A([]);
+    setMarkers([]);
     S(next);
     T(page);
     M("");
@@ -289,10 +305,18 @@ function App() {
           worker.terminate();
           reject(e);
         };
-        worker.postMessage({ spots: r.spots, known: base.known });
+        worker.postMessage({
+          spots: r.spots,
+          known: base.known,
+          layers: r.layers,
+        });
       }).catch(async () => {
         try {
-          return (await import("./vision")).identify(r.spots, base.known);
+          return (await import("./vision")).identify(
+            r.spots,
+            base.known,
+            r.layers,
+          );
         } catch {
           manual = true;
           return r.spots.map((p) => ({
@@ -318,6 +342,7 @@ function App() {
         (n) => next.field.includes(n) || next.bench.includes(n),
       );
       A(auto);
+      setMarkers(found.filter((p) => p.marker));
       F(found.filter((p) => !p.auto));
       U(u);
       S(next);
@@ -421,9 +446,9 @@ function App() {
     F([{ ...p, auto: "" }, ...spots]);
   }
   const incomplete = !!(
-    spots.length ||
+    (spots.length && !preview) ||
     (!url && s.pending) ||
-    (!s.field.length && !s.bench.length && (url || s.time))
+    (!preview && !s.field.length && !s.bench.length && (url || s.time))
   );
   const buys = s.shop
     .filter(
@@ -442,7 +467,7 @@ function App() {
     })
     .sort((x, y) => y.rate - x.rate);
   const old = s.past.at(-1),
-    best = tot && result?.plans[0];
+    best = (tot || preview) && result?.plans[0];
   const changeShop = (i, p) =>
     patch({ shop: s.shop.map((x, j) => (i === j ? { ...x, ...p } : x)) });
   const targets = (
@@ -738,6 +763,31 @@ function App() {
                         </button>
                       )}
                     </div>
+                    {markers.length > 0 && (
+                      <details>
+                        <summary>
+                          已排除 {markers.length} 处疑似红灯装置 · 点开可恢复
+                        </summary>
+                        <div className="portraits">
+                          {markers.map((p) => (
+                            <button
+                              key={p.x + "-" + p.y}
+                              onClick={() => {
+                                setMarkers(markers.filter((t) => t !== p));
+                                F([
+                                  ...spots,
+                                  { ...p, auto: "", marker: false },
+                                ]);
+                                patch({ limit: s.limit + 1 });
+                              }}
+                            >
+                              <img src={p.url} />
+                              恢复核对
+                            </button>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                     <div className="portraits">
                       {recognized.map((p) => (
                         <button
@@ -1031,18 +1081,31 @@ function App() {
                           ?.scrollIntoView({ behavior: "smooth" })
                       }
                     >
-                      核对 {spots.length} 处小人和道具 <ChevronRight />
+                      核对 {spots.length} 处候选 <ChevronRight />
                     </button>
                   )}
-                  {(spots.length > 0 ||
-                    !s.field.length ||
-                    s.gold == null ||
-                    s.shop.some((x) => !x.name || x.cost == null)) && (
-                    <p className="warn">
-                      信息未补齐，仅按已确认阵容试算。缺价商品暂不计算，未知资金按
-                      0 处理。
-                    </p>
+                  {preview && (
+                    <div className="preview">
+                      <strong>阵容预估 · 暂不卖人</strong>
+                      <p>
+                        按 {spots.map((p) => p.choices[0].name).join("、")}{" "}
+                        试算。若有误，点上方核对即可重算。
+                      </p>
+                      <button onClick={approveVisible}>
+                        确认这 {spots.length} 个首选
+                      </button>
+                    </div>
                   )}
+                  {!preview &&
+                    (spots.length > 0 ||
+                      !s.field.length ||
+                      s.gold == null ||
+                      s.shop.some((x) => !x.name || x.cost == null)) && (
+                      <p className="warn">
+                        信息未补齐，仅按已确认阵容试算。缺价商品暂不计算，未知资金按
+                        0 处理。
+                      </p>
+                    )}
                   {buys.length > 0 && incomplete && (
                     <div className="priority">
                       <h4>
@@ -1083,7 +1146,7 @@ function App() {
                     </p>
                   ) : !s.limit ? (
                     "请补充上场上限"
-                  ) : !tot ? (
+                  ) : !tot && !preview ? (
                     "添加干员或上传画面开始计算"
                   ) : !result ? (
                     "正在搜索组合…"
@@ -1174,7 +1237,7 @@ function App() {
                     <p>
                       {result.tested.toLocaleString()} 组候选
                       {result.cut ? " · 已达搜索上限" : ""}
-                      　按盟约、层数、等阶与偏好估分。已考虑人数升档、出售和换人，未模拟合成、站位、装备或随机刷新。
+                      　按盟约、层数、等阶与偏好估分。未模拟合成、站位、装备或随机刷新。
                     </p>
                   )}
                 </section>

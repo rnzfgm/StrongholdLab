@@ -64,10 +64,16 @@ function croppedScore(sample, v, x, y, flip, step, rows) {
   if (n * step < 140) return Infinity;
   return sum / (3 * n) + Math.max(0, 75 - (n * step) / 5) * 0.19;
 }
-export function candidates(sample, tier, rows = visibleRows(sample)) {
+export function candidates(
+  sample,
+  tier,
+  rows = visibleRows(sample),
+  front = false,
+) {
   const partial = rows < 30;
   const shortlist = [];
   for (const t of bank) {
+    if (front && t.skin.includes("背面")) continue;
     let loss = Infinity,
       best;
     for (let flip = 0; flip < 2; flip++)
