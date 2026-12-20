@@ -1,3 +1,4 @@
+import { inventory } from "./inventory";
 import { readControls } from "./operations";
 ﻿import { badges } from "./badges";
 import * as ort from "onnxruntime-web/wasm";
@@ -299,7 +300,7 @@ export async function scan(img, compact) {
     console.error(error);
     return {
       ocrFailed: true,
-      spots: await spots,
+      gear: inventory(px), spots: await spots,
       shop: [],
       layers: {},
       gold: null,
@@ -393,7 +394,7 @@ export async function scan(img, compact) {
   return {
     ...readControls(controls),
     upgrade,
-    spots: await spots,
+    gear: inventory(px), spots: await spots,
     gold: num(0),
     round: num(1),
     free: num(2),

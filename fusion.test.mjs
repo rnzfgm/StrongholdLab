@@ -20,9 +20,10 @@ try{
       const {identify}=await import('/vision.js')
       const r=await scan(img)
       const a=identify(r.spots,[],r.layers)
-      return {small:r.small,gold:r.gold,spots:a.map(s=>[s.auto,s.prediction?.name,s.supplemental,s.x,s.y,s.choices[0]?.name])}
+      return {gear:r.gear,small:r.small,gold:r.gold,spots:a.map(s=>[s.auto,s.prediction?.name,s.supplemental,s.x,s.y,s.choices[0]?.name])}
     },fs.readFileSync(file).toString('base64'))
     console.log(id,result.small,result.gold,result.spots.map(([n,p,added,x,y,choice])=>(added?'+':'')+(n||'?'+choice)).join(' '))
+    if(!video)assert.deepEqual(result.gear,id==="2d1178c4"?[]:["简易通讯机"]);
     if(video){
       assert.ok(!result.spots.some(([n])=>n==='-'),'Unexpected device exclusion')
       assert.equal(result.spots.length,({56:6,96:14,339:13,379:12})[id])

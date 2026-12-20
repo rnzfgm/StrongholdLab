@@ -155,6 +155,7 @@ function App() {
       for (const p of spots) draft[p.zone].push(p.choices[0].name);
       draft.allowSales = false;
       draft.uncertain = true;
+      draft.confirmed = {field:s.field,bench:s.bench};
     }
     worker.postMessage(draft);
     return () => worker.terminate();
@@ -872,10 +873,10 @@ function App() {
                   {Object.entries({
                     field: "战场",
                     bench: "待机区",
-                    gear: "持有装备",
+                    gear: "持有装备（未佩戴）",
                   }).map(([k, t]) => (
                     <div key={k}>
-                      <h4>
+                      <h4 id={k==="gear"?"inventory":undefined}>
                         {t} · {s[k].length}
                       </h4>
                       <div className="chips">
@@ -1125,6 +1126,25 @@ function App() {
                       </button>
                     </div>
                   )}
+                  {result?.gear?.length>0 && (
+                    <div className="loadout">
+                      <div className="loadout-head">
+                        <h3>装备搭配</h3>
+                        <button onClick={()=>document.getElementById("inventory")?.scrollIntoView({behavior:"smooth"})}>核对持有 {s.gear.length}</button>
+                      </div>
+                      {result.gear.map((g,i)=>(
+                        <div className="gear-line" key={i}>
+                          <div><em>{g.held?"持有":g.cost==null?"价格未知":"商店 · "+g.cost+" 金"}</em>
+                            <strong>{g.name}{g.partner?" + "+g.partner:""}{g.combo?" → "+g.combo:g.merge?" · 可进阶":""}</strong>
+                          </div>
+                          {g.target && <div className="gear-target">给 {g.target} · {g.bench?"待机":"在场"}{g.alternate && <span>备选 {g.alternate}</span>}</div>}
+                          <p>{g.why}。{!g.affordable?(s.gold!=null && g.cost!=null?"还差 "+(g.cost-s.gold)+" 金。":"先核对资金或价格。"):""}</p>
+                          <p className="gear-effect">{g.effect}</p>
+                        </div>
+                      ))}
+                      <p>按已确认干员推荐。商店装备单独估价，请核对已有佩戴和空位。</p>
+                    </div>
+                  )}
                   {!preview &&
                     (spots.length > 0 ||
                       !s.field.length ||
@@ -1183,15 +1203,15 @@ function App() {
                     "没有可行方案，请检查上场、待机容量和锁定。"
                   ) : (
                     result.plans.map((p, i) => (
-                      <details open={!i} key={p.key}>
+                      <details open={!i && !result.advice?.reserveBuy && result.advice?.kind!=="equip"} key={p.key}>
                         <summary>
-                          {i ? "备选 " + i : result.advice?.kind==="buy" ? "首选" : "阵容试算"}　
+                          {i ? "备选 " + i : result.advice?.kind==="buy" && !result.advice?.reserveBuy ? "首选" : "阵容试算"}　
                           {p.sell.length
                             ? "　先卖 " + p.sell.join("、") + " → "
                             : "　"}
-                          {p.buy.length ? "买 " + p.buy.join("、") : "保留资金"}
+                          {p.buy.length ? "买 " + p.buy.join("、") : "不买干员"}
                           {p.promotions?.length > 0 && " · 三合一"}
-                          　<span>　余 {p.balance}</span>
+                          　<span>{result.advice?.reserveBuy || result.advice?.kind==="equip" ? "仅算干员" : "余 "+p.balance}</span>
                         </summary>
                         {p.promotions?.map(({name, links, cost}) => (
                           <div className="tier" key={name}>
@@ -1210,7 +1230,7 @@ function App() {
                           <p className="warn">
                             出售{" "}
                             {p.sell
-                              .map((n) => n + " +" + price(s, n))
+                              .map((n,j) => (p.saleZones?.[j] || "") + n + " +" + price(s, n))
                               .join("、")}
                             。资金 {s.gold} + {p.revenue} − {p.cost} ={" "}
                             {p.balance}。请先核对售价。
@@ -1283,7 +1303,7 @@ function App() {
                     <p>
                       {result.tested.toLocaleString()} 组候选
                       {result.cut ? " · 已达搜索上限" : ""}
-                      　按盟约、层数、等阶与偏好估分。已考虑在场且盟约激活的二等一。未模拟站位、装备或随机刷新。
+                      　按盟约、层数、等阶与偏好估分。已考虑在场且盟约激活的二等一。装备单独推荐，未模拟站位或随机刷新。
                     </p>
                   )}
                 </section>
@@ -1299,7 +1319,7 @@ function App() {
                       <p>{v[2]}</p>
                     </details>
                   ))}
-                  {s.shop
+                  {!result?.gear?.length && s.shop
                     .concat(s.gear.map((name) => ({ name })))
                     .filter((p) => e[p.name])
                     .map(({ name }, i) => (

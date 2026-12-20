@@ -12,6 +12,7 @@ export function snapshot(base, scan) {
     past: past.slice(-40),
     index: same ? previous.index + 1 : 1,
     observations: same ? [...(base.observations || []), previous].slice(-20) : [],
+    gear:scan.gear || [],
     refreshes:scan.refreshes??null, refreshPrice:scan.refreshPrice??null, frozen:scan.frozen??null,
     round:scan.round, upgrade:scan.upgrade, gold:scan.gold, layers:scan.layers, shop:scan.shop,
   };

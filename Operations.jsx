@@ -1,7 +1,7 @@
-﻿import React, { useState } from "react";
-import { ArrowUpCircle, ShoppingCart, Snowflake, RefreshCw, Coins, CircleHelp } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowUpCircle, ShoppingCart, Snowflake, RefreshCw, Coins, Wrench, CircleHelp } from "lucide-react";
 
-const icons={upgrade:ArrowUpCircle,buy:ShoppingCart,freeze:Snowflake,roll:RefreshCw,hold:Coins,check:CircleHelp};
+const icons={equip:Wrench,upgrade:ArrowUpCircle,buy:ShoppingCart,freeze:Snowflake,roll:RefreshCw,hold:Coins,check:CircleHelp};
 
 export default function Operations({s, advice, patch, preview}) {
   const [editing,setEditing]=useState(false);

@@ -1,4 +1,4 @@
-﻿import {chromium} from 'playwright';
+import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
 const b=await chromium.launch({channel:'msedge'});
 try{
@@ -34,6 +34,15 @@ try{
     await p.locator(".operation").screenshot({path:"output/playwright/freeze"+width+".png"});
     await open({...base,bench:["空弦"],shop:[{name:"空弦",cost:3}]});
     await verify("buy");
+    await open({...base,allowSales:true,gold:2,bench:["杰克"],shop:[{name:"雪猎",cost:3}]});
+    await verify("buy");
+    assert.match(await p.locator(".operation").innerText(),/待机的杰克/);
+    await open({...base,gear:["简易通讯机"],shop:[{name:"精准狙击镜",cost:2}],refreshes:0,refreshPrice:1});
+    await verify("equip");
+    assert.equal(await p.locator(".gear-line").count(),2);
+    assert.match(await p.locator(".loadout").innerText(),/空弦/);
+    await p.locator(".result").screenshot({path:"output/playwright/gear"+width+".png"});
+    await p.locator(".loadout-head button").click();
     await p.close();
   }
 } finally {await b.close()}

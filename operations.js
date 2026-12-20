@@ -1,5 +1,5 @@
 import db from "./db.json" with { type: "json" };
-import { tiers } from "./engine.js";
+import { tiers, fundKeyCard } from "./engine.js";
 
 export function readControls([badge, digit, freeze, refresh]) {
   const free = badge.replace(/\s/g,"").match(/^FREE[X×*]?(\d{1,2})$/i);
@@ -35,7 +35,8 @@ export function decide(s, result, uncertain=false) {
       : active ? "上场后可激活"+active+"。"
       : "按当前偏好，换人后阵容评分更高。";
     const sell = plan.sell.length ? "先卖 "+plan.sell.join("、")+"，再买 " : "买 ";
-    return action("buy",sell+plan.buy.join("、"),reason+"花 "+plan.cost+" 金。",plan.balance);
+    const source = plan.sell.length ? plan.sell.map((n,i)=>plan.saleZones[i]+n).join("、")+"合计回收 "+plan.revenue+" 金。":"";
+    return action("buy",sell+plan.buy.join("、"),source+reason+"花 "+plan.cost+" 金。",plan.balance);
   };
   if (buys && (promote || tier || active || gain>=6)) return purchase();
 
@@ -51,8 +52,21 @@ export function decide(s, result, uncertain=false) {
         why:pair?"可三合一":key?key+"差一人升档":"契合目标盟约"+target};
     }).filter(p=>p.priority).sort((a,b)=>b.priority-a.priority||a.cost-b.cost)[0];
   if (hold && !uncertain) {
+    const funding = fundKeyCard(s,hold,current);
+    if (funding) {
+      const sale = funding.sold.map(x=>x.zone+"的"+x.name+" +"+x.value).join("、");
+      const after = hold.priority===3 ? "合成精锐" : funding.onField ? "上场" : "先放待机区";
+      return {...action("buy","卖人补钱 · 买 "+hold.name,
+        "先卖"+sale+"，花 "+hold.cost+" 金买入"+after+"。保留当前盟约和人数档。请核对售价。",funding.balance),reserveBuy:true,sold:funding.sold.map(x=>x.name)};
+    }
     const title = s.frozen ? "保持冻结" : s.frozen===false ? "冻结商店" : "确认商店已冻结";
     return action("freeze",title+" · 留 "+hold.name,hold.why+"，还差 "+(hold.cost-gold)+" 金。冻结会保留整店。");
+  }
+  const gear = result.gear?.find(g=>!g.held && g.affordable && g.target && g.score>=8);
+  if (gear && !uncertain && upgrade!==0 && (s.gear?.length<5 || gear.merge || gear.combo) &&
+      (gear.combo || gear.merge || gear.score>=11 || (!buys && gold-gear.cost>=2))) {
+    return action("equip","买 "+gear.name+" → "+gear.target,
+      (gear.combo?"组合为"+gear.combo+"。":gear.merge?"同名装备可进阶。":"")+gear.why+"，花 "+gear.cost+" 金。",gold-gear.cost);
   }
   if (upgrade===0 || (upgrade!=null && gold>=upgrade &&
       (upgrade<=2 || s.mode==="成长" || gold-upgrade>=3))) {

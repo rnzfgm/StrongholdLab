@@ -46,6 +46,9 @@ try {
         s.shop.map((p) => p.name),
       );
       assert.equal(s.round, round);
+      assert.deepEqual(s.gear,[]);
+      await p.locator(".gear-line").first().waitFor();
+      assert.match(await p.locator(".loadout").innerText(),new RegExp(names[0]));
       assert.equal(s.gold, gold);
       assert.equal(s.upgrade, 11);
       assert.equal(s.frozen, false);

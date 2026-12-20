@@ -36,3 +36,4 @@ __pycache__/
 !fusion.test.mjs
 !refresh.test.mjs
 !operations.test.mjs
+!gear_data.py

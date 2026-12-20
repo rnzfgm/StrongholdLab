@@ -180,6 +180,7 @@ function search(s, cap) {
             rank,
             revenue,
             sell: [...sold].map((i) => owned[i]),
+            saleZones: [...sold].map(i => i<s.field.length ? "战场" : "待机"),
           };
         return;
       }
@@ -301,4 +302,61 @@ export function solve(s) {
 // A free bench swap may already achieve the same covenant as a purchase.
 export function evaluateOwned(s) {
   return search({...s, shop:[], allowSales:false},12000).plans[0];
+}
+
+// Finance a priority card even if keeping it on the bench scores no immediate
+// field bonus. Extra reserve purchases must preserve active covenants and tiers.
+export function fundKeyCard(s, card, current) {
+  if (s.allowSales===false || s.gold==null || s.uncertain || card.cost<=s.gold) return;
+  const pair = card.priority===3;
+  const assets = s.bench.concat(s.field).map((name,i)=>({
+    name,i,zone:i<s.bench.length?"待机":"战场",value:price(s,name)
+  })).filter(x=>x.value>0 && x.name!==card.name && !s.lock.includes(x.name) &&
+    !s.keep?.includes(x.name) && !s.elite.includes(x.name));
+  let best, tested=0;
+  const sold=[];
+  function visit(start,revenue,loss,fieldSale) {
+    if (++tested>15000 || loss>=(best?.loss??Infinity)) return;
+    if (revenue+s.gold>=card.cost) {
+      const remaining=(n,i)=>!sold.some(x=>x.i===i);
+      const bench=s.bench.filter(remaining);
+      const field=s.field.filter((n,i)=>remaining(n,i+s.bench.length));
+      if (pair) {
+        field.splice(0,field.length,...field.filter(n=>n!==card.name),card.name);
+        const j=bench.indexOf(card.name);
+        if(j>=0)bench.splice(j,1);
+      } else bench.push(card.name);
+      const state=pair?{...s,elite:s.elite.concat(card.name)}:s;
+      function consider(line,reserve){
+        if (line.length>s.limit || reserve.length>s.capacity || !s.lock.every(n=>line.includes(n)))return;
+        const result=evaluate(line,reserve,state);
+        if(current.active.some(k=>!result.active.includes(k))||current.high.some(k=>!result.high.includes(k)))return;
+        const onField=line.includes(card.name);
+        if(fieldSale && !onField)return;
+        if(fieldSale && result.score<current.score-1)return;
+        const rank=loss+Math.max(0,current.score-result.score)+(onField?0:.25);
+        if(rank>=(best?.loss??Infinity))return;
+        best={loss:rank, onField, sold:sold.slice(),balance:s.gold+revenue-card.cost,
+          replacement:fieldSale && pair ? line.find(n=>!field.includes(n)) : null};
+      }
+      if (!fieldSale || pair)consider(field,bench);
+      if(field.length<s.limit){
+        bench.forEach((n,i)=>{
+          if(!pair && n!==card.name)return;
+          consider(field.concat(n),bench.filter((_,j)=>i!==j));
+        });
+      }
+      return;
+    }
+    for(let j=start;j<assets.length;j++){
+      const x=assets[j], deployed=x.i>=s.bench.length;
+      if(deployed && (fieldSale || pair))continue;
+      sold.push(x);
+      visit(j+1,revenue+x.value,loss+1+o[x.name][0]*.3+(deployed?3:0)+
+        Number(o[x.name][1].some(t=>s.targets.includes(t)))*2,fieldSale||deployed);
+      sold.pop();
+    }
+  }
+  visit(0,0,0,false);
+  return best;
 }

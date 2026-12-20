@@ -368,3 +368,17 @@ footer a:first-child {
 .op-edit label input[type=number], .op-edit select { width:100%; display:block; background:#191c20; color:white; padding:9px; border:1px solid #535960; margin-top:4px; font-size:16px; }
 .op-edit .op-check { grid-column:span 2; display:flex; align-items:center; gap:6px; }
 .op-check input { width:auto; }
+
+.operation[data-action="equip"] { --accent:#78e6bc; }
+.loadout { border-top: 1px solid #41494a; padding: 12px 0; }
+.loadout .loadout-head { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+.loadout-head h3 { margin:0; font-size:17px; }
+.loadout-head button { padding:7px 9px; font-size:13px; }
+.gear-line { margin-top:10px; padding:12px; background:#192426; border-left:3px solid #65cfb9; }
+.gear-line strong { font-size:15px; letter-spacing:0; display:inline; }
+.gear-line em { color:#ffda94; font:normal 12px sans-serif; display:inline-block; margin-right:10px; }
+.gear-target { margin:6px 0; color:#94f7df; font-weight:bold; }
+.loadout .gear-target span { color:#b1c1c4; font-weight:400; font-size:13px; margin-left:10px; }
+.loadout p { margin:6px 0 0; font-size:13px; color:#c8d1d3; }
+.loadout .gear-effect, .loadout > p { color:#a7b7bc; font-size:12px; }
+#inventory { scroll-margin-top:120px; }
