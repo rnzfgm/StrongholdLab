@@ -67,10 +67,10 @@ function croppedScore(sample, v, x, y, flip, step, rows) {
 // Keep only template computations. Ownership, confidence and active covenants
 // are recalculated on every scan, even if the sprite pixels did not change.
 const cache = new Map();
-export function candidates(sample, tier, rows, front=false) {
-  const key = [tier,rows,front].join("/") + ":" + String.fromCharCode(...sample);
+export function candidates(sample, tier, rows, front=false, strict=false) {
+  const key = [tier,rows,front,strict].join("/") + ":" + String.fromCharCode(...sample);
   if (cache.has(key)) return cache.get(key);
-  const result = matchCandidates(sample,tier,rows,front);
+  const result = matchCandidates(sample,tier,rows,front,strict);
   if (cache.size >= 128) cache.delete(cache.keys().next().value);
   cache.set(key,result);
   return result;
@@ -80,10 +80,12 @@ function matchCandidates(
   tier,
   rows = visibleRows(sample),
   front = false,
+  strict = false,
 ) {
   const partial = rows < 30;
   const shortlist = [];
   for (const t of bank) {
+    if (strict && tier !== db.o[t.name][0]) continue;
     if (front && t.skin.includes("背面")) continue;
     let loss = Infinity,
       best;

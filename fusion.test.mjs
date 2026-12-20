@@ -38,5 +38,5 @@ try{
   }
   console.log('automatic',hits,'/',offset)
   assert.equal(offset,32)
-  assert.ok(hits>23)
+  assert.ok(hits>=31)
 }finally{await b.close()}

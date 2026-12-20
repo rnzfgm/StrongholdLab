@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import * as ort from 'onnxruntime-web/wasm'
 import assert from 'node:assert/strict'
 import {identify} from './vision.js'
-const dir='output/trial/v4/'
+const dir='output/trial/v5/'
 const read=file=>JSON.parse(fs.readFileSync(file+'.json','utf8'))
 ort.env.wasm.numThreads=1
 const session=await ort.InferenceSession.create(fs.readFileSync(dir+'pilot.onnx'),{executionProviders:['wasm']})

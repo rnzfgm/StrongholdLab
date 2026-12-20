@@ -2,13 +2,15 @@
 from pathlib import Path
 import json
 import time
+import sys
 import numpy as np
 from PIL import Image
 import torch
 from torch import nn
 import torch.nn.functional as F
 
-out = Path('output/trial/v4')
+refine = '--refine' in sys.argv
+out = Path('output/trial') / ('v5' if refine else 'v4')
 out.mkdir(exist_ok=True,parents=True)
 torch.manual_seed(42)
 torch.set_num_threads(2)
@@ -93,6 +95,15 @@ def generate():
     img = torch.where(health,torch.where(rand()<.5,.06,.92),img)
     edge = (x<rand()*6) & (y<rand()*9)
     img = torch.where(edge,rand()*.24,img)
+    if refine:
+        # Dark HUD across the back row and badges over the middle of the crop.
+        hud = (y < rand()*16+4) & (rand()<.28)
+        img = torch.where(hud,img*(.43+rand()*.38),img)
+        plate = ((x-15).abs()>rand()*4+6) & ((y-17).abs()<4) & (rand()<.37)
+        img = torch.where(plate,rand()*.18,img)
+        # Simulate video aliasing and sub-pixel shifts.
+        low = F.interpolate(F.interpolate(img,(24,21),mode='bilinear'),(34,30),mode='bilinear')
+        img = torch.where(rand()<.24,low,img)
     blur = rand()*.72
     img = img*(1-blur)+F.avg_pool2d(img,3,1,1)*blur
     img = img*(.76+rand()*.44) + rand(3)*.08-.04 + torch.randn_like(img)*.032
@@ -107,10 +118,16 @@ for width in (32,64,96):
     layers.append(nn.MaxPool2d(2))
 model = nn.Sequential(*layers,nn.Flatten(),nn.Linear(96*4*3,256),nn.BatchNorm1d(256),
                       nn.ReLU(),nn.Linear(256,len(names))).to(device)
-steps = 3600
+steps = 2400 if refine else 3600
+if refine:
+    model.load_state_dict(torch.load(out.parent/'v4'/'pilot.pt',weights_only=True))
+    assert json.loads((out.parent/'v4'/'names.json').read_text('utf8')) == names
 opt = torch.optim.AdamW(model.parameters(),lr=.003)
-schedule = torch.optim.lr_scheduler.OneCycleLR(opt,.003,total_steps=steps,pct_start=.12)
+schedule = torch.optim.lr_scheduler.OneCycleLR(opt,.0009 if refine else .003,total_steps=steps,pct_start=.12)
 start = time.monotonic()
+if '--export-only' in sys.argv:
+    model.load_state_dict(torch.load(out/'pilot.pt',weights_only=True))
+    steps=0
 for step in range(1,steps+1):
     inputs,target = generate()
     opt.zero_grad(set_to_none=True)
@@ -124,6 +141,15 @@ for step in range(1,steps+1):
               'peak MiB reserved',torch.cuda.max_memory_reserved()//2**20,flush=True)
         torch.save(model.state_dict(),out/'pilot.pt')
 
+if refine:
+    # Average the fine-tuned checkpoint with its starting weights to preserve
+    # the original detector response on devices. Export only one network.
+    initial=torch.load(out.parent/'v4'/'pilot.pt',weights_only=True)
+    with torch.no_grad():
+        for key,weight in model.state_dict().items():
+            if weight.is_floating_point():
+                weight.lerp_(initial[key],.5)
+    torch.save(model.state_dict(),out/'averaged.pt')
 model.eval()
 with torch.no_grad():
     hits = 0

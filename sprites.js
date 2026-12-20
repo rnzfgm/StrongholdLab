@@ -81,10 +81,30 @@ export async function enhance(ctx, px, initial, standardLow) {
   if (!model || !spots.length) return spots;
   const logits = await predict(model, spots.map(p=>p.sample), 30, 34, "logits");
   if (logits.length !== spots.length * labels.length) return spots;
-  return spots.map((p,i) => {
-    const row = logits.subarray(i*labels.length,(i+1)*labels.length);
+  function classify(values,i) {
+    const row = values.subarray(i*labels.length,(i+1)*labels.length);
     const max = Math.max(...row);
     const probability = 1 / row.reduce((sum,v)=>sum+Math.exp(v-max),0);
-    return {...p, prediction: {name: labels[row.indexOf(max)], probability}};
-  });
+    return {name:labels[row.indexOf(max)],probability};
+  }
+  const results=spots.map((p,i)=>({...p,prediction:classify(logits,i)}));
+  // Recheck only borderline identities, without downloading a second network.
+  const borderline=results.filter(({prediction:p})=>
+    p.name!=="非干员" && p.probability>=.45 && p.probability<.7);
+  if (borderline.length) {
+    const flipped=borderline.map(({sample})=>{
+      const out=new Uint8Array(sample.length);
+      for(let i=0;i<sample.length;i+=4){
+        const j=i+4*(29-2*((i/4)%30));
+        for(let c=0;c<4;c++)out[j+c]=sample[i+c];
+      }
+      return out;
+    });
+    const retry=await predict(model,flipped,30,34,"logits");
+    borderline.forEach(({prediction:p},i)=>{
+      const mirror=classify(retry,i);
+      if (mirror.name===p.name) p.probability=(p.probability+mirror.probability)/2;
+    });
+  }
+  return results;
 }

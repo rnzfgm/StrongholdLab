@@ -37,3 +37,4 @@ __pycache__/
 !refresh.test.mjs
 !operations.test.mjs
 !gear_data.py
+!speed.test.mjs

@@ -1,6 +1,7 @@
+import { rankAt } from "./rank.js";
 import { inventory } from "./inventory";
 import { readControls } from "./operations";
-﻿import { badges } from "./badges";
+import { badges } from "./badges";
 import * as ort from "onnxruntime-web/wasm";
 import db from "./db.json";
 ort.env.wasm.numThreads = 1;
@@ -27,7 +28,19 @@ export function warmOCR() {
   }));
 }
 
-export async function scan(img, compact) {
+function singleStroke(px,left,sy) {
+  for(let u=left+23;u<=left+39;u++) for(let v=sy+8;v<=sy+18;v++) {
+    const l=(dx,dy)=>px[((v+dy)*2000+u+dx)*4+1];
+    if(l(0,-13)>80 || l(0,13)>80)continue;
+    let hits=0;
+    for(let y=-7;y<=7;y+=2)
+      if(l(0,y)>135 && [-9,-5,5,9].every(x=>l(x,y)<70))hits++;
+    if(hits===8)return true;
+  }
+  return false;
+}
+
+export async function scan(img, compact, prepare) {
   const ctx = document
     .createElement("canvas")
     .getContext("2d", { willReadFrequently: true });
@@ -233,7 +246,10 @@ export async function scan(img, compact) {
       for (let k = 0; k < 3; k++)
         data[(i * 3 + k) * size + j] = p[j * 4 + 2 - k] / 127.5 - 1;
   });
-  const lines = [];
+  const catalog = Object.keys({ ...db.o, ...db.e }).sort(
+    (a, b) => b.length - a.length,
+  );
+  const lines = new Array(boxes.length).fill("");
   const initial = badges(ctx, px, small, img.width < 1000, wide);
   const enhanced = enhance(ctx, px, initial, img.width < 1000 && !small && !wide)
     .catch(error => {
@@ -245,6 +261,7 @@ export async function scan(img, compact) {
   const spots = Promise.race([enhanced, new Promise(resolve => {
     timer = setTimeout(() => resolve(initial), 4500);
   })]).finally(() => clearTimeout(timer));
+  if(prepare) spots.then(prepare).catch(()=>{});
   try {
     const [model, keys] = await warmOCR();
     // Bound peak tensor memory on mobile. Each output row has 6600+ classes.
@@ -252,50 +269,77 @@ export async function scan(img, compact) {
     // Reuse only byte-identical OCR inputs from the preceding scan. Changes to
     // price, funds, timers or text still run through the recognizer.
     const stride = 3 * size;
+    const widths=boxes.map((b,i)=>i>=controlsStart && i<enhancement && b[2]*h/b[3]<=100 ? 128 : w);
     const missing = [];
     for (let i=0; i<boxes.length; i++) {
       let j = i*stride;
       const end = j+stride;
-      if (lastOCR && end <= lastOCR.data.length) {
+      if (lastOCR && lastOCR.widths[i]===widths[i] && lastOCR.done[i] && end <= lastOCR.data.length) {
         while (j < end && data[j] === lastOCR.data[j]) j++;
       }
       if (j === end) lines[i] = lastOCR.lines[i];
       else missing.push(i);
     }
-    for (let offset = 0; offset < missing.length; offset += batch) {
-      const indices = missing.slice(offset, offset+batch);
-      const count = indices.length;
-      const inputData = new Float32Array(count * stride);
-      indices.forEach((k,i)=>inputData.set(data.subarray(k*stride,(k+1)*stride),i*stride));
-      const input = new ort.Tensor(
-        "float32",
-        inputData,
-        [count, 3, h, w],
-      );
-      const out = (await model.run({ [model.inputNames[0]]: input }))[
-        model.outputNames[0]
-      ];
-      try {
-        let [, steps, n] = out.dims;
-        indices.forEach((slot, i) => {
-            let s = "",
-              last = 0;
-            for (let j = 0; j < steps; j++) {
-              let a = (i * steps + j) * n,
-                b = 0;
-              for (let k = 1; k < n; k++)
-                if (out.data[a + k] > out.data[a + b]) b = k;
-              if (b && last !== b) s += keys[b] || "";
-              last = b;
-            }
-            lines[slot] = s.trim().replace(/^[～合(](?=\d)/, "");
+    // Run short control fields in narrower batches. Only request card
+    // tags when the name could not be read. Keep a validity bit for skipped boxes.
+    const done = boxes.map((_,i)=>!missing.includes(i));
+    async function recognize(slots,width) {
+      for (let offset = 0; offset < slots.length; offset += batch) {
+        const indices = slots.slice(offset, offset+batch);
+        const count = indices.length;
+        const inputData = new Float32Array(count * 3*h*width);
+        indices.forEach((k,i)=>{
+          for(let j=0;j<3*h;j++){
+            const start=k*stride+j*w;
+            inputData.set(data.subarray(start,start+width),(i*3*h+j)*width);
+          }
+          done[k]=true;
         });
-      } finally {
-        out.dispose();
-        input.dispose();
+        const input = new ort.Tensor(
+          "float32",
+          inputData,
+          [count, 3, h, width],
+        );
+        const out = (await model.run({ [model.inputNames[0]]: input }))[
+          model.outputNames[0]
+        ];
+        try {
+          const [, steps, n] = out.dims, scores = out.data;
+          indices.forEach((slot, i) => {
+              let s = "",
+                last = 0;
+              for (let j = 0; j < steps; j++) {
+                let a = (i * steps + j) * n,
+                  b = 0;
+                for (let k = 1; k < n; k++)
+                  if (scores[a + k] > scores[a + b]) b = k;
+                if (b && last !== b) s += keys[b] || "";
+                last = b;
+              }
+              lines[slot] = s.trim().normalize("NFKC").replace(/^[～合(](?=\d)/, "");
+          });
+        } finally {
+          out.dispose();
+          input.dispose();
+        }
       }
     }
-    lastOCR = { data, lines: lines.slice() };
+    const primary=missing.filter(i=>i<tagStart || (i>=controlsStart && i<enhancement));
+    const narrow=i=>widths[i]<w;
+    await recognize(primary.filter(narrow),128);
+    await recognize(primary.filter(i=>!narrow(i)),w);
+    const named=i=>catalog.some(n=>lines[i].includes(n));
+    await recognize(missing.filter(i=>{
+      if(i<enhancement)return false;
+      const j=i-enhancement;
+      return j<3 || j%2===0 ? !/^\d+$/.test(lines[j]) : !named(j);
+    }),w);
+    await recognize(missing.filter(i=>{
+      if(i<tagStart||i>=controlsStart)return false;
+      const j=3+2*Math.floor((i-tagStart)/2);
+      return !named(j) && (lines[j+1]!=="" || lines[j].length>1);
+    }),w);
+    lastOCR = { data, widths, done, lines: lines.slice() };
   } catch (error) {
     console.error(error);
     return {
@@ -309,9 +353,6 @@ export async function scan(img, compact) {
     };
   }
   const num = (i) => (/^\d+$/.test(lines[i]) ? Number(lines[i]) : null);
-  const catalog = Object.keys({ ...db.o, ...db.e }).sort(
-    (a, b) => b.length - a.length,
-  );
   if (lines.length > enhancement) {
     for (let i = 0; i < 15; i++) {
       const alt = lines[enhancement + i];
@@ -338,6 +379,20 @@ export async function scan(img, compact) {
         labels.every((l) => db.o[k][1].includes(l)) &&
         db.o[k][1].length === labels.length,
     );
+    if (!name && guesses.length===1 && num(i+1)!=null && !arcade) {
+      const left = Math.round(end-d*((i-3)/2+1));
+      let best = {loss:Infinity};
+      for(let x=left+5;x<=left+19;x+=2)
+        for(let y=sy-12;y<=sy+6;y+=2) {
+          const rank=rankAt(px,x,y,small?36:39);
+          if(rank.loss<best.loss)best=rank;
+        }
+      // A dim shop badge can have a larger template loss. For tier I also
+      // require one bright vertical stroke, dark sides and a bounded height.
+      const single = best.tier===1 && best.loss<44 && singleStroke(px,left,sy);
+
+      if((best.loss<32 || single) && best.tier===db.o[guesses[0]][0])name=guesses[0];
+    }
     const raw = lines[i].replace(/[^一-龥a-zA-Z]/g, "");
     const near = Object.keys({ ...db.o, ...db.e }).filter((k) => {
       if (k.length < 3 || raw.length < 2 || Math.abs(raw.length - k.length) > 1)
@@ -367,6 +422,18 @@ export async function scan(img, compact) {
       labels.every((l) => db.o[near[0]][1].includes(l))
     )
       name = near[0];
+    // A dark empty card can still leave a partial price digit after a buy.
+    // Require visible content before showing an unnamed item in this case.
+    if (!name && !guess && !raw && num(i+1)!=null) {
+      const cx = Math.round(end - d*((i-3)/2+.5));
+      let bright = 0;
+      for(let u=cx-50;u<=cx+70;u+=5)
+        for(let v=sy+40;v<sy+166;v+=5) {
+          const j=color(u,v);
+          if(Math.max(px[j],px[j+1],px[j+2])>95) bright++;
+        }
+      if(bright<4) continue;
+    }
     if (name || num(i + 1) != null || (guess && raw.length > 1))
       shop.push({
         name: name || "",
@@ -390,7 +457,7 @@ export async function scan(img, compact) {
   for (let j = extra; j < tagStart; j += 2)
     if (lines[j + 1].includes("升") || lines[j + 1].includes("级"))
       upgrade = num(j);
-  const controls = lines.slice(controlsStart, controlsStart+5);
+  const controls = lines.slice(controlsStart, controlsStart+4);
   return {
     ...readControls(controls),
     upgrade,

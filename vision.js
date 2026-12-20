@@ -1,4 +1,4 @@
-﻿import { candidates } from "./reference.js";
+﻿import { candidates as match } from "./reference.js";
 function distance(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++)
@@ -73,6 +73,11 @@ export function identify(spots, known, layers = {}) {
         : "";
     const sample = Uint8Array.from(p.sample);
     const reserve = p.zone === "bench";
+    // When model and rank agree, search the same tier first. An uncertain
+    // or conflicting rank still uses the full reference library.
+    const confirmedTier = p.prediction?.probability >= .65 &&
+      db.o[p.prediction.name]?.[0] === p.tier;
+    const candidates = (pixels,tier,rows,front=false) => match(pixels,tier,rows,front,confirmedTier);
     const full = candidates(sample, p.tier, undefined, reserve);
     // Require independent agreement with the upper part of the crop. A neighbour
     // in front can be a perfect match for the wrong operator below the badge.
@@ -117,7 +122,8 @@ export function identify(spots, known, layers = {}) {
     const prediction = p.prediction;
     const modelOperator = prediction && db.o[prediction.name]?.[0] === p.tier;
     // An overlapping red costume can look like the lamp on a beacon.
-    if (!learned && isMarker(p) && !(modelOperator && prediction.probability >= .75))
+    if (!learned && isMarker(p) && !(modelOperator &&
+        (prediction.probability >= .75 || (prediction.name===first?.name && agree))))
       return {
         ...p,
         choices,

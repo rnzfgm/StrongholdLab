@@ -247,7 +247,17 @@ function App() {
       stage = "识别模块加载";
       const { scan } = await import("./scan");
       stage = "文字识别";
-      const r = await scan(view);
+      const r = await scan(view, undefined, spots => {
+        if (!spots.length) return;
+        const worker = matcher.current ??= new Worker(
+          new URL("./identify.worker.js", import.meta.url), { type: "module" },
+        );
+        worker.onerror = () => {
+          worker.terminate();
+          if (matcher.current === worker) matcher.current = null;
+        };
+        worker.postMessage({prepare:true,spots});
+      });
       if (
         r.gold == null &&
         !r.shop.length &&
