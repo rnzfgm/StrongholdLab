@@ -43,9 +43,23 @@ export function upper(px, wide) {
         else if (loss < prev.loss) Object.assign(prev, v);
       }
     }
-  return results.filter(
+  // Dark gaps between HUD labels mimic a dim I plate. Check the winning
+  // location only, so a weaker nearby template cannot replace a rejected gap.
+  const plates = results.filter(({x, y, tier}) => {
+    if (tier !== 1) return true;
+    const mid = x + Math.round(w / 2);
+    let rows = 0;
+    for (let j = 10; j <= 26; j += 2) {
+      const green = dx => px[4 * ((y+j)*2000 + mid + dx) + 1];
+      const center = Math.max(green(-2), green(0), green(2));
+      if (center > Math.max(green(-8), green(8)) + 30) rows++;
+    }
+    return rows >= 4;
+  });
+  return plates.filter(
     (p) =>
       p.loss < 20 &&
+      // A partly obscured neighbour still provides spacing evidence.
       results.some(
         (q) => q.loss < 20 && Math.abs(Math.abs(q.x - p.x) - 102) < 14,
       ),

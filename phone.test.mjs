@@ -63,7 +63,7 @@ try {
         s.shop.map((p) => p.cost),
         prices,
       );
-      assert(s.pending <= (round === 9 ? (process.env.NO_SPRITES ? 5 : 3) : 2));
+      assert(s.pending <= (round === 9 ? (process.env.NO_SPRITES ? 5 : 2) : 2));
       assert.equal(await p.getByText(/已排除 2 处疑似红灯装置/).count(), 1);
       await p.locator(".result summary").first().waitFor({ timeout: 10000 });
       assert.equal(await p.locator(".result .preview").count(), 1);

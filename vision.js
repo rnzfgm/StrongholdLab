@@ -242,6 +242,18 @@ export function identify(spots, known, layers = {}) {
       const threshold = p.low ? .93 : linked ? .65 : .70;
       if (prediction.probability >= threshold) auto = best.name;
     }
+    // Rear-facing poses can hide the face completely. Require two active
+    // covenants plus a stable template vote or corroborated model match.
+    if (!auto && !reserve && !p.low && !p.supplemental && p.y >= 190) {
+      const linked = n => db.o[n][1].filter(k => layers[k] > 0).length >= 2;
+      const modelHit = modelOperator && prediction.probability >= .99 &&
+        choices.find(c => c.name === prediction.name && c.loss < 40);
+      if (modelHit && linked(modelHit.name)) auto = modelHit.name;
+      else if (best?.support >= 3 && best.loss < 34 &&
+          best.weight - (choices[1]?.weight ?? 0) > 1.5 &&
+          covered[0]?.name === best.name && db.o[best.name][0] === p.tier &&
+          linked(best.name)) auto = best.name;
+    }
     if (p.supplemental && !learned &&
         (prediction?.name !== auto || prediction.probability < .93)) auto = "";
     // A strong conflicting prediction is useful for review, never for auto-approval.

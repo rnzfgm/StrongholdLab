@@ -10,7 +10,6 @@ export const modes = [
   "生存",
 ];
 const reserve = ["远见", "奇迹", "投资人"];
-const has = (n, k) => o[n]?.[1].includes(k);
 const core = new Set([
   "炎",
   "萨尔贡",
@@ -44,57 +43,110 @@ export function price(s, n) {
     (({ 铸铁: 2, 温蒂: 3 }[n] || 0) * (s.elite.includes(n) ? 2 : 1) || 1)
   );
 }
-export function evaluate(names, bench, s) {
-  const counts = {},
-    active = [],
-    unique = [...new Set(names)];
-  for (const n of unique)
-    for (const k of o[n][1]) counts[k] = (counts[k] || 0) + 1;
-  for (const k of reserve)
-    for (const n of new Set(bench))
-      if (!unique.includes(n) && has(n, k)) counts[k] = (counts[k] || 0) + 1;
-  counts.绝技 = unique.filter((n) => s.elite.includes(n)).length;
-  let score = 0;
-  const high = [],
-    progress = {};
-  for (let k in counts) {
-    const [need] = a[k],
-      num = counts[k] + Number(!!counts.调和 && core.has(k) && counts[k] > 0);
-    const threshold = tiers[k].high;
-    const effective = s.harmonyHigh ? num : counts[k];
-    progress[k] = { num, actual: counts[k], effective };
-    if (num < need || (k === "独行" && num !== 1)) continue;
-    active.push(k);
-    const def = ["坚守", "助力", "协防干员", "不屈", "聚合"].includes(k),
-      econ = ["远见", "奇迹", "投资人"].includes(k);
-    const weight =
-      (s.mode === "输出" && !def && !econ) ||
-      (s.mode === "生存" && def) ||
-      (s.mode === "成长" && econ)
-        ? 3
-        : 1;
-    if (threshold && effective >= threshold) {
-      high.push(k);
-      score +=
-        (threshold === 6 ? 44 : 19) * weight + (s.targets.includes(k) ? 12 : 0);
+// Compile one scoring table per search. Only materialize the full report
+// for finalists. Preserve tag insertion order, including reserve-only tags.
+function scorer(s) {
+  const tags = Object.keys(a);
+  const index = new Map(tags.map((k,i)=>[k,i]));
+  const counts = new Uint16Array(tags.length);
+  const enabled = new Uint8Array(tags.length);
+  const order = [];
+  const cards = new Map();
+  function card(n) {
+    let c = cards.get(n);
+    if (!c) {
+      const [t, keys, effect] = o[n];
+      c = {
+        ids:keys.map(k=>index.get(k)), elite:s.elite.includes(n),
+        base:t*1.2 + Number(s.elite.includes(n))*5 + Number(s.field.includes(n))*.1,
+        targets:keys.filter(k=>s.targets.includes(k)).length,
+        stacks:effect.includes("持续叠加"),
+      };
+      cards.set(n,c);
     }
-    score +=
-      (8 + Math.min(20, (s.layers[k] || 0) / 6) + Math.min(counts[k], 6)) *
-        weight +
-      (s.targets.includes(k) ? (s.mode === "转型" ? 45 : 12) : 0);
+    return c;
   }
-  for (const n of names) {
-    let [t, tags, effect] = o[n];
-    score +=
-      t * 1.2 +
-      Number(s.elite.includes(n)) * 5 +
-      Number(s.field.includes(n)) * 0.1;
-    for (const k of tags)
-      if (s.targets.includes(k)) score += s.mode === "转型" ? 16 : 3;
-    if (effect.includes("持续叠加") && tags.some((k) => active.includes(k)))
-      score += s.mode === "叠层" ? 22 : 3;
+  const rules = tags.map(k=>{
+    const def = ["坚守","助力","协防干员","不屈","聚合"].includes(k);
+    const weight = (s.mode==="输出" && !def && !reserve.includes(k)) ||
+      (s.mode==="生存" && def) || (s.mode==="成长" && reserve.includes(k)) ? 3 : 1;
+    const target = s.targets.includes(k);
+    const threshold = tiers[k].high;
+    return {
+      need:a[k][0], core:core.has(k), threshold,
+      bonus:(threshold===6 ? 44 : 19)*weight + (target ? 12 : 0),
+      points:Array.from({length:7},(_,i)=>
+        (8+Math.min(20,(s.layers[k]||0)/6)+i)*weight +
+        (target ? (s.mode==="转型" ? 45 : 12) : 0)),
+    };
+  });
+  const reserves = reserve.map(k=>index.get(k));
+  const harmony = index.get("调和"), skill = index.get("绝技");
+  const seen = new Set();
+  const line = [];
+  function add(i) {
+    if (!counts[i]++) order.push(i);
   }
-  return { active, score, high, progress };
+  return (names,bench,report=true)=>{
+    counts.fill(0);
+    enabled.fill(0);
+    order.length = line.length = 0;
+    seen.clear();
+    let elite=0;
+    for (const n of names) {
+      const c=card(n);
+      line.push(c);
+      if (seen.has(n)) continue;
+      seen.add(n);
+      for (const i of c.ids) add(i);
+      if (c.elite) elite++;
+    }
+    const extra = [0,0,0];
+    for (const n of bench) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      for (const i of card(n).ids) {
+        const j=reserves.indexOf(i);
+        if (j>=0) extra[j]++;
+      }
+    }
+    for (let j=0;j<reserves.length;j++)
+      if (extra[j]) {
+        const i=reserves[j];
+        if (!counts[i]) order.push(i);
+        counts[i]+=extra[j];
+      }
+    if (!counts[skill]) order.push(skill);
+    counts[skill]=elite;
+    const active=[], high=[], progress={};
+    let score=0, total=0;
+    for (const i of order) {
+      const rule=rules[i], actual=counts[i], k=tags[i];
+      const num=actual+Number(!!counts[harmony] && rule.core && actual>0);
+      const effective=s.harmonyHigh ? num : actual;
+      if (report) progress[k]={num,actual,effective};
+      if (num<rule.need || (k==="独行" && num!==1)) continue;
+      enabled[i]=1;
+      total++;
+      if (report) active.push(k);
+      if (rule.threshold && effective>=rule.threshold) {
+        if (report) high.push(k);
+        score+=rule.bonus;
+      }
+      score+=rule.points[Math.min(actual,6)];
+    }
+    for (const c of line) {
+      score+=c.base;
+      for (let j=0;j<c.targets;j++) score+=s.mode==="转型" ? 16 : 3;
+      if (c.stacks && c.ids.some(i=>enabled[i])) score+=s.mode==="叠层" ? 22 : 3;
+    }
+    return report ? {active,score,high,progress} :
+      score+(s.mode==="最多盟约" ? 10000*total : 0);
+  };
+}
+
+export function evaluate(names,bench,s) {
+  return scorer(s)(names,bench);
 }
 function search(s, cap) {
   const owned = s.field.concat(s.bench);
@@ -122,7 +174,8 @@ function search(s, cap) {
     field = [],
     ids = [],
     used = new Set();
-  const current = evaluate(s.field, s.bench, s);
+  const rate = scorer(s);
+  const current = rate(s.field, s.bench);
   const limit = Math.min(all.length, s.limit);
   let tested = 0,
     cut = false;
@@ -148,13 +201,10 @@ function search(s, cap) {
       cut = true;
       return;
     }
-    const initial = evaluate(
-      field,
-      rest.map((x) => x.n),
-      s,
-    );
-    const ceiling = score(initial) - cost * 0.22;
+    const reserveNames = rest.map(x=>x.n);
+    const ceiling = rate(field,reserveNames,false) - cost * 0.22;
     if (plans.length === 3 && ceiling <= plans[2].rank) return;
+    const initial = rate(field,reserveNames);
     const candidates = rest
       .filter((x) => x.value > 0)
       .sort((x, y) => x.penalty / x.value - y.penalty / y.value);
@@ -171,7 +221,7 @@ function search(s, cap) {
         return;
       if (revenue >= deficit && sold.size >= overflow) {
         const bench = rest.filter((x) => !sold.has(x.i)).map((x) => x.n);
-        const r = sold.size ? evaluate(field, bench, s) : initial;
+        const r = sold.size ? rate(field, bench) : initial;
         const rank = score(r) - cost * 0.22 - loss;
         if (!winner || rank > winner.rank)
           winner = {
@@ -314,6 +364,7 @@ export function fundKeyCard(s, card, current) {
   })).filter(x=>x.value>0 && x.name!==card.name && !s.lock.includes(x.name) &&
     !s.keep?.includes(x.name) && !s.elite.includes(x.name));
   let best, tested=0;
+  const rate=scorer(pair?{...s,elite:s.elite.concat(card.name)}:s);
   const sold=[];
   function visit(start,revenue,loss,fieldSale) {
     if (++tested>15000 || loss>=(best?.loss??Infinity)) return;
@@ -326,10 +377,10 @@ export function fundKeyCard(s, card, current) {
         const j=bench.indexOf(card.name);
         if(j>=0)bench.splice(j,1);
       } else bench.push(card.name);
-      const state=pair?{...s,elite:s.elite.concat(card.name)}:s;
+
       function consider(line,reserve){
         if (line.length>s.limit || reserve.length>s.capacity || !s.lock.every(n=>line.includes(n)))return;
-        const result=evaluate(line,reserve,state);
+        const result=rate(line,reserve);
         if(current.active.some(k=>!result.active.includes(k))||current.high.some(k=>!result.high.includes(k)))return;
         const onField=line.includes(card.name);
         if(fieldSale && !onField)return;

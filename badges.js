@@ -89,8 +89,8 @@ export function badges(ctx, px, small, low = false, wide = false) {
             lum(size - 6, size - 6) > 95
           )
             continue;
-          const { tier, loss } = rankAt(px, x, y, size);
-          if (loss > 32 || row < 190 || tier === 6) continue;
+          let { tier, loss } = rankAt(px, x, y, size);
+          if (loss > 32 || row < 190) continue;
           if (tier >= 5 && px[((y + 12) * 2000 + x + 12) * 4 + 2] > 100)
             continue;
           if (tier === 1) {
@@ -115,6 +115,19 @@ export function badges(ctx, px, small, low = false, wide = false) {
             if (lum(size, j) > lum(size - 6, j) + 20) rim++;
           }
           if (ink < 4 || dark < 29 || rim < 14) continue;
+          // VI has orange ink and a right vertical stroke. A shifted VI can
+          // match V more closely than the dim reference, especially on ice.
+          if (tier >= 5) {
+            let orange = 0;
+            for (let j = 8; j < size - 8; j++)
+              for (let k = 6; k < size - 6; k++) {
+                const p = ((y + j) * 2000 + x + k) * 4;
+                if (px[p] > 160 && px[p+1] < px[p]*.69 && px[p+2] < 82)
+                  orange++;
+              }
+            if (orange >= 36) tier = 6;
+            else if (tier === 6) continue;
+          }
           const score = 30 - loss + rim * 0.4;
           const old = spots.find(
             (p) => Math.abs(p.x - x) < 43 && Math.abs(p.y - y) < 40,
