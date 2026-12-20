@@ -1,5 +1,5 @@
-﻿import { compressedSpots, rankAt } from "./rank.js";
-export function badges(ctx, px, small, low = false) {
+import { compressedSpots, rankAt } from "./rank.js";
+export function badges(ctx, px, small, low = false, wide = false) {
   const w = small ? 36 : 39,
     spots = low ? compressedSpots(px, small) : [];
   const edge = (x, y) => {
@@ -14,7 +14,7 @@ export function badges(ctx, px, small, low = false) {
     );
   };
   if (!low)
-    for (let y = 215; y < 652; y++)
+    for (let y = 131; y < 652; y++)
       for (let x = 230; x < 1520; x++) {
         if (!edge(x, y + 10) && !edge(x, y + 25)) continue;
         // The Roman numeral survives partial occlusion of the outer border.
@@ -66,10 +66,73 @@ export function badges(ctx, px, small, low = false) {
         if (!old) spots.push({ x, y, score });
         else if (old.score < score) Object.assign(old, { x, y, score });
       }
-  // These are the three battlefield rows and the reserve shelf. The strip
+  // These are the battlefield rows and the reserve shelf. The strip
   // between them contains item cards, often with an identical rank badge.
-  const lanes = small ? [237, 326, 421, 615] : [222, 310, 406, 600];
+  const lanes = wide
+    ? [141, 224, 312, 406, 602]
+    : small
+      ? [156, 237, 326, 421, 615]
+      : [155, 222, 310, 406, 600];
+  if (!low) {
+    // Scan inside each rank plate as well. HUD icons can cover the rim,
+    // and the gold V numerals do not satisfy the cyan edge detector.
+    for (const row of lanes) {
+      for (let x = 245; x < 1510; x += 2)
+        for (let y = row - 8; y <= row + 8; y += 2) {
+          const size = wide ? 40 : w;
+          const lum = (dx, dy) => px[((y + dy) * 2000 + x + dx) * 4 + 1];
+          if (
+            lum(6, 6) > 95 ||
+            lum(size - 6, 6) > 95 ||
+            lum(6, size - 6) > 95 ||
+            lum(size - 6, size - 6) > 95
+          )
+            continue;
+          const { tier, loss } = rankAt(px, x, y, size);
+          if (loss > 32 || row < 190 || tier === 6) continue;
+          if (tier >= 5 && px[((y + 12) * 2000 + x + 12) * 4 + 2] > 100)
+            continue;
+          if (tier === 1) {
+            let signal = 0;
+            for (let j = 11; j < size - 9; j += 2)
+              signal +=
+                lum(Math.floor(size / 2), j) -
+                0.5 * (lum(8, j) + lum(size - 8, j));
+            if (signal < 430) continue;
+          }
+          let dark = 0,
+            ink = 0,
+            rim = 0;
+          for (let j = 7; j < size - 6; j += 3) {
+            for (let k = 7; k < size - 6; k += 3) {
+              if (lum(j, k) < 90) dark++;
+              if (lum(j, k) > 115) ink++;
+            }
+            if (lum(j, 0) > lum(j, 6) + 20) rim++;
+            if (lum(j, size) > lum(j, size - 6) + 20) rim++;
+            if (lum(0, j) > lum(6, j) + 20) rim++;
+            if (lum(size, j) > lum(size - 6, j) + 20) rim++;
+          }
+          if (ink < 4 || dark < 29 || rim < 14) continue;
+          const score = 30 - loss + rim * 0.4;
+          const old = spots.find(
+            (p) => Math.abs(p.x - x) < 43 && Math.abs(p.y - y) < 40,
+          );
+          const v = { x, y, tier, loss, score };
+          if (!old) spots.push(v);
+          else if (old.loss != null && score > old.score) Object.assign(old, v);
+        }
+    }
+  }
   return spots
+    .filter(
+      (p) =>
+        p.y > 190 ||
+        (p.x > 540 &&
+          p.x < 1430 &&
+          Math.abs(p.y - lanes[0]) <= 5 &&
+          rankAt(px, p.x, p.y, w).loss < 36),
+    )
     .filter((p) => lanes.some((y) => Math.abs(y - p.y) <= (low ? 11 : 17)))
 
     .sort((a, b) => b.score - a.score)

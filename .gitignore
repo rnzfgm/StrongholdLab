@@ -26,3 +26,5 @@ public/ort-wasm-simd-threaded.wasm
 !derive.mjs
 visual.json
 __pycache__/
+
+!phone.test.mjs

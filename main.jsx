@@ -1,3 +1,4 @@
+import { viewport } from "./viewport";
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -193,15 +194,39 @@ function App() {
     if (!f || busy) return;
     B("读取截图并匹配图鉴…");
     T(0);
-    const u = URL.createObjectURL(f);
+    let u = URL.createObjectURL(f);
+    let stage = "图片解码";
+
     try {
       const img = new Image();
       img.src = u;
       await img.decode();
+      stage = "画面定位";
+      const view = viewport(img);
+      if (view !== img) {
+        const blob = await new Promise((resolve) =>
+          view.toBlob(resolve, "image/jpeg", 0.96),
+        );
+        if (blob) {
+          URL.revokeObjectURL(u);
+          u = URL.createObjectURL(blob);
+        }
+      }
+      stage = "识别模块加载";
       const { scan } = await import("./scan");
-      const r = await scan(img);
-      if (r.gold == null && !r.shop.length && !Object.keys(r.layers).length) {
-        M("未找到休整期界面。请截取完整游戏窗口，原对局已保留。");
+      stage = "文字识别";
+      const r = await scan(view);
+      if (
+        r.gold == null &&
+        !r.shop.length &&
+        !Object.keys(r.layers).length &&
+        !r.spots.length
+      ) {
+        M(
+          r.ocrFailed
+            ? "文字模型未能加载，请检查网络并刷新重试。"
+            : "未找到休整期界面。请截取完整游戏窗口，原对局已保留。",
+        );
         URL.revokeObjectURL(u);
         return;
       }
@@ -232,6 +257,7 @@ function App() {
         });
       const next = {
         ...blank(),
+        ocrFailed: !!r.ocrFailed,
         id: base.id,
         past: past.slice(-40),
         known: base.known,
@@ -248,6 +274,8 @@ function App() {
         ),
       };
       B("正在比对战场与待机区外观…");
+      stage = "干员匹配";
+      let manual = false;
       const found = await new Promise((resolve, reject) => {
         const worker = new Worker(
           new URL("./identify.worker.js", import.meta.url),
@@ -262,6 +290,18 @@ function App() {
           reject(e);
         };
         worker.postMessage({ spots: r.spots, known: base.known });
+      }).catch(async () => {
+        try {
+          return (await import("./vision")).identify(r.spots, base.known);
+        } catch {
+          manual = true;
+          return r.spots.map((p) => ({
+            ...p,
+            standard: [],
+            covered: [],
+            choices: [],
+          }));
+        }
       });
       const auto = found.filter((p) => p.auto && p.auto !== "-");
       for (const p of auto) next[p.zone].push(p.auto);
@@ -283,11 +323,15 @@ function App() {
       S(next);
       save(next, found.filter((p) => !p.auto).length);
       M(
-        (r.round && base.round
-          ? r.round === base.round
-            ? "同回合更新"
-            : "第 " + base.round + " → " + r.round + " 回合，已重新识别"
-          : "已读取新画面") +
+        (r.ocrFailed
+          ? "文字模型不可用，已保留截图和干员，请补填回合、资金与商店。"
+          : "") +
+          (manual ? "干员模型不可用，请手动核对人选。" : "") +
+          (r.round && base.round
+            ? r.round === base.round
+              ? "同回合更新"
+              : "第 " + base.round + " → " + r.round + " 回合，已重新识别"
+            : "已读取新画面") +
           (img.width < 1000 ? " · 低分辨率，需核对缺员与价格" : "") +
           " · 自动识别 " +
           auto.length +
@@ -297,7 +341,15 @@ function App() {
       );
     } catch (err) {
       console.error(err);
-      M("图片或识别模型加载失败，请换清晰截图或手动模拟。");
+      M(
+        stage +
+          "失败（" +
+          (err?.name || "未知错误") +
+          "）。" +
+          (stage === "图片解码"
+            ? "请使用 JPG 或 PNG 图片。"
+            : "请刷新页面重试，原对局已保留。"),
+      );
       URL.revokeObjectURL(u);
     } finally {
       B("");
@@ -937,6 +989,16 @@ function App() {
                 <section className="result">
                   <small>TACTICAL REPORT</small>
                   <h2>本回合建议</h2>
+                  {url && s.ocrFailed && (
+                    <button
+                      onClick={async () => {
+                        const blob = await fetch(url).then((r) => r.blob());
+                        await load(blob);
+                      }}
+                    >
+                      重新识别当前截图
+                    </button>
+                  )}
                   {s.shop.some((p) => !p.name || p.cost == null) && (
                     <button
                       className="wide"

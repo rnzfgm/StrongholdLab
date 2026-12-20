@@ -1,0 +1,29 @@
+﻿import { chromium } from "playwright";
+import assert from 'node:assert/strict'
+const cases=[
+ [process.env.WINDOW_SAMPLE,9,5,['谢拉格不融冰','伺夜','斥罪','赫拉格','瑕光'],[2,3,3,3,3]],
+ [process.env.ARCADE_SAMPLE,7,11,['叙拉古正装','华法琳','瑰盐','锡人','霍尔海雅','罗比菈塔'],[2,3,3,3,3,3]]
+]
+if(!cases.every(([file])=>file))throw Error("Set WINDOW_SAMPLE and ARCADE_SAMPLE to local JPG paths")
+const browser=await chromium.launch({channel:'msedge'})
+try{
+for(const [file,round,gold,names,prices] of cases){
+ const p=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:412,height:915}})
+ if(process.env.BLOCK)await p.route("**/rec.onnx",r=>r.abort())
+ await p.goto(process.env.SITE_URL||"http://localhost:4173")
+ await p.locator('input[type=file]').setInputFiles(file)
+ await p.locator('.mask').waitFor({state:'hidden',timeout:60000})
+ console.log(await p.locator('.notice').innerText())
+ const s=await p.evaluate(()=>JSON.parse(localStorage['terminal.v1'])[0])
+ assert(s.pending+s.field.length+s.bench.length>0)
+ assert.equal(await p.locator('.gameboard img').count(),1)
+ if(process.env.BLOCK)assert.equal(s.gold,null)
+ else{
+ console.log(s.round,s.gold,s.upgrade,s.shop.map(p=>p.name))
+ assert.equal(s.round,round);assert.equal(s.gold,gold);assert.equal(s.upgrade,11)
+ assert.deepEqual(s.shop.map(p=>p.name),names)
+ assert.deepEqual(s.shop.map(p=>p.cost),prices)
+ }
+ await p.close()
+}
+}finally{await browser.close()}

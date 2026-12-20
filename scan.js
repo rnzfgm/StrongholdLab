@@ -1,4 +1,4 @@
-import { badges } from "./badges";
+﻿import { badges } from "./badges";
 import * as ort from "onnxruntime-web/wasm";
 import db from "./db.json";
 ort.env.wasm.numThreads = 1;
@@ -10,7 +10,10 @@ export function warmOCR() {
   return (ready ??= Promise.all([
     ort.InferenceSession.create("/rec.onnx"),
     fetch("/keys.txt")
-      .then((r) => r.text())
+      .then((r) => {
+        if (!r.ok) throw Error("字典下载失败");
+        return r.text();
+      })
       .then((s) => ["", ...s.trimEnd().split(/\r?\n/), " "]),
   ]).catch((error) => {
     ready = null;
@@ -19,7 +22,6 @@ export function warmOCR() {
 }
 
 export async function scan(img, compact) {
-  const [model, keys] = await warmOCR();
   const ctx = document
     .createElement("canvas")
     .getContext("2d", { willReadFrequently: true });
@@ -48,15 +50,17 @@ export async function scan(img, compact) {
   }
   const delta = blue(782) + blue(788) - blue(696) - blue(704);
   const small =
-    compact ??
-    (Math.abs(delta) > 40
-      ? delta > 0
-      : gold(784) > 50
-        ? true
-        : Array.from(
-            { length: 24 },
-            (_, i) => gold(846 + i) - gold(810 + i),
-          ).reduce((a, b) => a + b) > 0);
+    img.width / img.height > 1.83
+      ? true
+      : (compact ??
+        (Math.abs(delta) > 40
+          ? delta > 0
+          : gold(784) > 50
+            ? true
+            : Array.from(
+                { length: 24 },
+                (_, i) => gold(846 + i) - gold(810 + i),
+              ).reduce((a, b) => a + b) > 0));
   // Some streams crop the sides. Measure the freeze/refresh boundary
   // on the actual image and offset the right-anchored shop accordingly.
   let shift = 0;
@@ -89,25 +93,53 @@ export async function scan(img, compact) {
     }
     if (edge > 1810 && edge < 1850) shift = edge - 1785;
   }
-  const d = small ? 228 : 253,
-    end = small ? 1742 + shift : 1710,
-    y = small ? 1075 : 1072,
-    sy = small ? 862 : 833;
+  let light = 0;
+  for (let x = 500; x < 1650; x += 3) {
+    const i = color(x, 1040);
+    if (px[i] > 150 && px[i + 1] > 150 && px[i + 2] > 150) light++;
+  }
+  const arcade = small && light > 90;
+  const wide = img.width / img.height > 1.83;
+
+  const d = wide
+      ? Math.round((((253 * 16) / 9) * img.height) / img.width)
+      : small
+        ? 228
+        : 253,
+    end = wide
+      ? Math.round(2000 - (290 * d) / 253)
+      : small
+        ? 1742 + shift
+        : 1710,
+    y = arcade ? 1063 : small ? 1075 : 1072,
+    sy = wide ? 835 : arcade ? 856 : small ? 862 : 833;
   let boxes = [
-    [small ? 1887 + shift : 1874, sy - 8, 63, 34],
-    [small ? 797 : 776, small ? 46 : 52, 52, 30],
-    [1970, small ? 664 : 611, 36, 32],
+    [wide ? 1875 : small ? 1887 + shift : 1874, sy - 8, 63, 34],
+    [wide ? 785 : small ? 797 : 776, small ? 46 : 52, 52, 30],
+    [1970, wide ? 615 : small ? 664 : 611, 36, 32],
   ];
   for (let i = 0; i < 6; i++) {
     let x = end - d * (i + 0.5);
-    boxes.push([x + 18, y, d - 58, 35], [x, sy, 44, 30]);
+    boxes.push(
+      [x + (arcade ? -20 : 18), y, arcade ? 140 : d - 58, arcade ? 32 : 35],
+      [x + (arcade ? 51 : 0), sy, 44, 30],
+    );
   }
   let centers = [];
   for (let x = 500; x < 1490; x++) {
     let n = 0;
-    for (let j = small ? 95 : 106; j < (small ? 153 : 168); j++) {
+    for (
+      let j = wide ? 106 : small ? 95 : 106;
+      j < (wide ? 168 : small ? 153 : 168);
+      j++
+    ) {
       let k = color(x, j);
-      if (px[k + 1] > 135 && px[k] < 95 && px[k + 2] > 90) n++;
+      if (
+        arcade
+          ? px[k + 2] > 170 && px[k + 2] - px[k] > 80
+          : px[k + 1] > 135 && px[k] < 95 && px[k + 2] > 90
+      )
+        n++;
     }
     if (n > 6) {
       let last = centers.at(-1);
@@ -117,16 +149,25 @@ export async function scan(img, compact) {
   }
   centers = centers.filter(([l, r]) => r - l > 24).map(([l, r]) => (l + r) / 2);
   for (let x of centers)
-    boxes.push([x, small ? 175 : 194, 112, 28], [x, small ? 151 : 167, 54, 26]);
+    boxes.push(
+      [x, wide ? 195 : small ? 175 : 194, 112, 28],
+      [x, wide ? 169 : small ? 151 : 167, 54, 26],
+    );
   const extra = boxes.length;
   for (let i = 3; i <= 6; i++) {
     const x = end - d * i - d * 0.391;
-    boxes.push([x, sy, 49, 31], [x, small ? 1045 : 1034, 130, 48]);
+    boxes.push(
+      [x, sy, 49, 31],
+      [x, wide ? 1036 : small ? 1045 : 1034, 130, 48],
+    );
   }
   const tagStart = boxes.length;
   for (let i = 0; i < 6; i++) {
     const x = end - d * (i + 0.5) - d * 0.115;
-    boxes.push([x, y - 81, 124, 27], [x, y - 53, 124, 27]);
+    boxes.push(
+      [x, y - (arcade ? 58 : 81), 124, 27],
+      [x, y - (arcade ? 33 : 53), 124, 27],
+    );
   }
   const enhancement = boxes.length;
   if (img.width < 1100) {
@@ -177,29 +218,55 @@ export async function scan(img, compact) {
       for (let k = 0; k < 3; k++)
         data[(i * 3 + k) * size + j] = p[j * 4 + 2 - k] / 127.5 - 1;
   });
-  let out = (
-    await model.run({
-      [model.inputNames[0]]: new ort.Tensor("float32", data, [
-        boxes.length,
-        3,
-        h,
-        w,
-      ]),
-    })
-  )[model.outputNames[0]];
-  let [, steps, n] = out.dims;
-  let lines = boxes.map((_, i) => {
-    let s = "",
-      last = 0;
-    for (let j = 0; j < steps; j++) {
-      let a = (i * steps + j) * n,
-        b = 0;
-      for (let k = 1; k < n; k++) if (out.data[a + k] > out.data[a + b]) b = k;
-      if (b && last !== b) s += keys[b] || "";
-      last = b;
+  const lines = [];
+  try {
+    const [model, keys] = await warmOCR();
+    // Bound peak tensor memory on mobile. Each output row has 6600+ classes.
+    const batch = 8;
+    for (let offset = 0; offset < boxes.length; offset += batch) {
+      const count = Math.min(batch, boxes.length - offset);
+      const input = new ort.Tensor(
+        "float32",
+        data.subarray(offset * 3 * size, (offset + count) * 3 * size),
+        [count, 3, h, w],
+      );
+      const out = (await model.run({ [model.inputNames[0]]: input }))[
+        model.outputNames[0]
+      ];
+      try {
+        let [, steps, n] = out.dims;
+        lines.push(
+          ...boxes.slice(offset, offset + count).map((_, i) => {
+            let s = "",
+              last = 0;
+            for (let j = 0; j < steps; j++) {
+              let a = (i * steps + j) * n,
+                b = 0;
+              for (let k = 1; k < n; k++)
+                if (out.data[a + k] > out.data[a + b]) b = k;
+              if (b && last !== b) s += keys[b] || "";
+              last = b;
+            }
+            return s.trim().replace(/^[～合(](?=\d)/, "");
+          }),
+        );
+      } finally {
+        out.dispose();
+        input.dispose();
+      }
     }
-    return s.trim().replace(/^[～合(](?=\d)/, "");
-  });
+  } catch (error) {
+    console.error(error);
+    return {
+      ocrFailed: true,
+      spots: badges(ctx, px, small, img.width < 1000, wide),
+      shop: [],
+      layers: {},
+      gold: null,
+      round: null,
+      upgrade: null,
+    };
+  }
   const num = (i) => (/^\d+$/.test(lines[i]) ? Number(lines[i]) : null);
   const catalog = Object.keys({ ...db.o, ...db.e }).sort(
     (a, b) => b.length - a.length,
@@ -251,6 +318,14 @@ export async function scan(img, compact) {
     });
     const guess =
       near.length === 1 ? near[0] : guesses.length === 1 ? guesses[0] : null;
+    if (
+      !name &&
+      near.length === 1 &&
+      labels.length >= 2 &&
+      db.o[near[0]] &&
+      labels.every((l) => db.o[near[0]][1].includes(l))
+    )
+      name = near[0];
     if (name || num(i + 1) != null || (guess && raw.length > 1))
       shop.push({
         name: name || "",
@@ -267,7 +342,7 @@ export async function scan(img, compact) {
       });
   }
   centers.forEach((x, i) => {
-    let a = lines[15 + i * 2];
+    let a = lines[15 + i * 2].replace(/[！!]+$/, "");
     if (db.a[a]) layers[a] = num(16 + i * 2) ?? 0;
   });
   let upgrade = null;
@@ -276,7 +351,7 @@ export async function scan(img, compact) {
       upgrade = num(j);
   return {
     upgrade,
-    spots: badges(ctx, px, small, img.width < 1000),
+    spots: badges(ctx, px, small, img.width < 1000, wide),
     gold: num(0),
     round: num(1),
     free: num(2),
